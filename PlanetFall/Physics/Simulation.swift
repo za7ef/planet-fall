@@ -28,7 +28,7 @@ final class Simulation {
 
     // الزمن
     var warp = 1.0
-    var invulnerable = false   // وضع العرض فقط
+    var invulnerable = true    // البدلة لا تنهار (طلب المستخدم)؛ الحرارة للعرض فقط
     var zoneSeconds = 45.0     // وضع العرض التجريبي يقلّلها
     var simTime = 0.0
     var realTime = 0.0
