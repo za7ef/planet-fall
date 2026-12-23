@@ -20,6 +20,14 @@ final class SceneController: NSObject {
     private var gyroRef: CMAttitude?
     private var gyroYaw: Float = 0, gyroPitch: Float = 0
     var shake: Float = 0
+    /// منظور الشخص الأول من داخل الخوذة
+    var firstPerson = false {
+        didSet {
+            body.isHidden = firstPerson
+            camPitch = firstPerson ? -1.15 : -0.95
+        }
+    }
+    private var bobT: Float = 0
 
     // اللاعب
     let player = SCNNode()
@@ -422,7 +430,7 @@ final class SceneController: NSObject {
         SCNTransaction.begin()
         SCNTransaction.animationDuration = 0.5
         camYaw = Float.pi - Float(heading)
-        camPitch = -0.95
+        camPitch = firstPerson ? -1.15 : -0.95
         camDist = 7
         if gyroEnabled { gyroRef = motion.deviceMotion?.attitude }
         applyCamera()
@@ -446,7 +454,19 @@ final class SceneController: NSObject {
         rigPitch.eulerAngles = SCNVector3(max(-1.55, min(1.4, camPitch + gyroPitch)), 0, 0)
         let sx = Float.random(in: -1...1) * shake * 0.08
         let sy = Float.random(in: -1...1) * shake * 0.08
-        cameraNode.position = SCNVector3(sx, sy, camDist)
+        if firstPerson {
+            // داخل الخوذة: الرأس يهتز مع الاضطراب، وحركة تنفّس خفيفة
+            let bob = min(1, shake)
+            let bx = sin(bobT * 7.3) * 0.012 * bob + sx * 0.25
+            let by = sin(bobT * 0.9) * 0.004 + sin(bobT * 11.1) * 0.01 * bob + sy * 0.25
+            rigYaw.position = SCNVector3(0, 0.25, 0)
+            cameraNode.position = SCNVector3(bx, by, 0)
+            cameraNode.camera?.fieldOfView = 82
+        } else {
+            rigYaw.position = SCNVector3(0, 0, 0)
+            cameraNode.position = SCNVector3(sx, sy, camDist)
+            cameraNode.camera?.fieldOfView = 70
+        }
     }
 
     // MARK: - التحديث كل إطار
@@ -467,6 +487,7 @@ final class SceneController: NSObject {
             }
         }
         shake = max(0, shake - Float(dt) * 3)
+        bobT += Float(dt)
         let turb = Float(min(1, log10(1 + sim.dynamicPressure) / 6))
         shake = max(shake, turb * 0.6 * Float(sim.mach > 0.8 && sim.mach < 1.3 ? 2 : 1))
         applyCamera()

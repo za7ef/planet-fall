@@ -28,6 +28,7 @@ final class Simulation {
 
     // الزمن
     var warp = 1.0
+    var invulnerable = false   // وضع العرض فقط
     var zoneSeconds = 45.0     // وضع العرض التجريبي يقلّلها
     var simTime = 0.0
     var realTime = 0.0
@@ -143,7 +144,10 @@ final class Simulation {
         accelG = peakA / 9.80665
         // تسخين Sutton–Graves (تقريب)
         heatFlux = 1.9e-4 * sqrt(medium.density / noseRadius) * pow(sqrt(rel2), 3)
-        integrity -= max(0, heatFlux - 1.0e6) / 1.0e6 * 0.4 * ds
+        // الضرر حسب زمن المحاكاة، بحد أقصى ~6% لكل ثانية لعب حتى لا يقفز مع تسريع الزمن
+        if !invulnerable {
+            integrity -= min(max(0, heatFlux - 1.0e6) / 1.0e6 * 0.4 * ds, 6.0 * dt)
+        }
 
         maxMach = max(maxMach, medium.density > 1e-6 ? mach : 0)
         maxG = max(maxG, accelG)
@@ -166,6 +170,7 @@ final class Simulation {
     }
 
     func damage(_ amount: Double) {
+        if invulnerable { return }
         integrity = max(0, integrity - amount)
         if integrity <= 0 && !finished { finished = true; won = false }
     }

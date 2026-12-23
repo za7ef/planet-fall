@@ -21,6 +21,7 @@ struct HUDState {
     var junoAudio = false
     var simTime = 0.0
     var radiusFraction = 1.0
+    var shake: Float = 0
 }
 
 struct FactCard: Identifiable, Equatable {
@@ -38,6 +39,7 @@ final class GameController: ObservableObject {
     @Published var thunderNote: String?
     @Published var gyro = false { didSet { scene?.gyroEnabled = gyro } }
     @Published var pose: Double = 0 { didSet { sim.pose = pose } }
+    @Published var firstPerson = false { didSet { scene?.firstPerson = firstPerson } }
 
     private(set) var sim = Simulation()
     private(set) var scene: SceneController?
@@ -73,7 +75,7 @@ final class GameController: ObservableObject {
     func start() {
         sim = Simulation()
         sim.pose = pose
-        if demo { sim.zoneSeconds = 4; scene?.lightningBoost = 6; demoT = 0 }
+        if demo { sim.zoneSeconds = 4; sim.invulnerable = true; scene?.lightningBoost = 6; demoT = 0 }
         sim.onMachCross = { [weak self] slowing in self?.machCross(slowing: slowing) }
         shownZone = -1; shownEvents = []; shownLightning = false; shownSprite = false; shownMach = false
         fact = nil
@@ -124,6 +126,8 @@ final class GameController: ObservableObject {
             s.camPitch = -0.6 - 0.5 * Float(sin(demoT * 0.4))
             sim.pose = 0.5 + 0.5 * sin(demoT * 0.25)
             sim.turnInput = sin(demoT * 0.6) > 0.7 ? 1 : 0
+            let fp = demoT > 20 && demoT < 29
+            if fp != firstPerson { firstPerson = fp }
         }
         sim.step(realDt: dt)
         scene?.update(sim: sim, dt: dt)
@@ -161,6 +165,7 @@ final class GameController: ObservableObject {
         h.junoAudio = audio.junoVolume > 0.05
         h.simTime = sim.simTime
         h.radiusFraction = sim.radiusFraction
+        h.shake = scene?.shake ?? 0
         hud = h
     }
 
@@ -264,7 +269,7 @@ final class GameController: ObservableObject {
             endTitle = "انهارت البدلة 💥"
         }
         endLines = [
-            "العمق: \(Format.km(depth * 1000))",
+            depth >= 0 ? "العمق: \(Format.km(depth * 1000))" : "الارتفاع: \(Format.km(-depth * 1000))",
             "زمن السقوط الحقيقي (فيزيائيًا): \(Format.duration(sim.simTime))",
             "زمن اللعب: \(Format.duration(sim.realTime))",
             "أقصى ماخ: \(String(format: "%.1f", sim.maxMach))",

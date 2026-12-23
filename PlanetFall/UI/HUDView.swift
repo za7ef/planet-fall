@@ -5,6 +5,12 @@ struct HUDView: View {
 
     var body: some View {
         let h = game.hud
+        ZStack {
+        if game.firstPerson {
+            HelmetOverlay(heat: h.heat, temperature: h.temperature, pressure: h.pressure, shake: h.shake)
+                .allowsHitTesting(false)
+                .ignoresSafeArea()
+        }
         VStack(spacing: 0) {
             header(h)
             Spacer()
@@ -23,6 +29,7 @@ struct HUDView: View {
                     .padding(.bottom, 8)
             }
             controls
+        }
         }
     }
 
@@ -119,15 +126,23 @@ struct HUDView: View {
                         Image(systemName: "scope").font(.title3)
                         Text("الكاميرا").font(.system(size: 9))
                     }
-                    .frame(width: 60, height: 54)
+                    .frame(width: 54, height: 54)
                     .background(RoundedRectangle(cornerRadius: 14).fill(.black.opacity(0.4)))
+                }
+                Button { game.firstPerson.toggle() } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: game.firstPerson ? "person.fill.viewfinder" : "eye").font(.title3)
+                        Text(game.firstPerson ? "من الخلف" : "الخوذة").font(.system(size: 9))
+                    }
+                    .frame(width: 54, height: 54)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(game.firstPerson ? Color.orange.opacity(0.5) : Color.black.opacity(0.4)))
                 }
                 Button { game.gyro.toggle() } label: {
                     VStack(spacing: 2) {
                         Image(systemName: "gyroscope").font(.title3)
                         Text("جيرو").font(.system(size: 9))
                     }
-                    .frame(width: 60, height: 54)
+                    .frame(width: 54, height: 54)
                     .background(RoundedRectangle(cornerRadius: 14).fill(game.gyro ? Color.orange.opacity(0.5) : Color.black.opacity(0.4)))
                 }
             }
@@ -153,7 +168,7 @@ struct HoldButton: View {
             Image(systemName: icon).font(.title3)
             Text(label).font(.system(size: 9))
         }
-        .frame(width: 60, height: 54)
+        .frame(width: 54, height: 54)
         .background(RoundedRectangle(cornerRadius: 14).fill(down ? Color.orange.opacity(0.55) : Color.black.opacity(0.4)))
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -187,6 +202,77 @@ struct ProgressiveBlurBackground: View {
                     .init(color: .clear, location: 1)
                 ], startPoint: .top, endPoint: .bottom))
             LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
+        }
+    }
+}
+
+/// إطار الخوذة في منظور الشخص الأول: حافة الزجاج، انعكاسات، وضباب نفَس خفيف.
+struct HelmetOverlay: View {
+    let heat: Double
+    let temperature: Double
+    let pressure: Double
+    let shake: Float
+
+    var body: some View {
+        TimelineView(.animation) { tl in
+            let t = tl.date.timeIntervalSinceReferenceDate
+            // دورة تنفّس ~4 ثوانٍ، أسرع مع الاهتزاز (توتر)
+            let rate = 1.0 + Double(min(shake, 1.5)) * 0.8
+            let breath = max(0, sin(t * 2 * .pi / 4.0 * rate))
+            let fog = 0.10 + 0.22 * pow(breath, 3)
+            let glow = min(1, max(0, (log10(max(heat, 1)) - 5.5) / 1.5))
+            GeometryReader { g in
+                let w = g.size.width, h = g.size.height
+                ZStack {
+                    // حافة الخوذة: تعتيم بيضاوي متدرج
+                    Rectangle()
+                        .fill(.black)
+                        .mask(
+                            RadialGradient(stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .clear, location: 0.62),
+                                .init(color: .black.opacity(0.85), location: 0.86),
+                                .init(color: .black, location: 1.0)
+                            ], center: .center, startRadius: 0, endRadius: max(w, h) * 0.62)
+                        )
+                    // إطار الزجاج المعدني
+                    Ellipse()
+                        .stroke(LinearGradient(colors: [Color(white: 0.55), Color(white: 0.12), Color(white: 0.4)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 10)
+                        .frame(width: w * 1.12, height: h * 0.98)
+                        .blur(radius: 2)
+                        .opacity(0.8)
+                    // انعكاس على الزجاج
+                    Ellipse()
+                        .fill(LinearGradient(colors: [.white.opacity(0.10), .clear], startPoint: .topLeading, endPoint: .center))
+                        .frame(width: w * 0.9, height: h * 0.5)
+                        .offset(x: -w * 0.15, y: -h * 0.22)
+                        .blendMode(.screen)
+                    Capsule()
+                        .fill(.white.opacity(0.07))
+                        .frame(width: w * 0.06, height: h * 0.35)
+                        .rotationEffect(.degrees(-18))
+                        .offset(x: w * 0.33, y: -h * 0.1)
+                        .blur(radius: 3)
+                    // انعكاس شاشة العرض داخل الزجاج (لون سماوي باهت أسفل الخوذة)
+                    RoundedRectangle(cornerRadius: 30)
+                        .fill(Color.cyan.opacity(0.05))
+                        .frame(width: w * 0.7, height: h * 0.08)
+                        .offset(y: h * 0.38)
+                        .blur(radius: 6)
+                    // ضباب النفَس أسفل الزجاج
+                    Ellipse()
+                        .fill(RadialGradient(colors: [.white.opacity(fog), .clear], center: .center, startRadius: 0, endRadius: w * 0.45))
+                        .frame(width: w * 0.95, height: h * 0.32)
+                        .offset(y: h * 0.42)
+                        .blur(radius: 18)
+                    // توهج الحرارة على الزجاج
+                    Rectangle()
+                        .fill(RadialGradient(colors: [Color.orange.opacity(0.35 * glow), .clear], center: .bottom, startRadius: 0, endRadius: h * 0.7))
+                        .blendMode(.screen)
+                }
+                .frame(width: w, height: h)
+            }
         }
     }
 }
