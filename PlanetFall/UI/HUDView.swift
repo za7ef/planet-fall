@@ -2,98 +2,96 @@ import SwiftUI
 
 struct HUDView: View {
     @ObservedObject var game: GameController
+    @State private var expanded = false
+    @State private var showControls = false
 
     var body: some View {
         let h = game.hud
         ZStack {
-        if game.firstPerson {
-            HelmetOverlay(heat: h.heat, temperature: h.temperature, pressure: h.pressure, shake: h.shake)
-                .allowsHitTesting(false)
-                .ignoresSafeArea()
-        }
-        VStack(spacing: 0) {
-            header(h)
-            Spacer()
-            if let note = game.thunderNote {
-                Text(note)
-                    .font(.caption2.monospacedDigit())
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Capsule().fill(.black.opacity(0.45)))
-                    .transition(.opacity)
-                    .padding(.bottom, 6)
+            if game.firstPerson {
+                HelmetOverlay(heat: h.heat, temperature: h.temperature, pressure: h.pressure, shake: h.shake)
+                    .allowsHitTesting(false)
+                    .ignoresSafeArea()
             }
-            if let f = game.fact {
-                FactView(card: f)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
+            if game.introActive {
+                CinematicOverlay(game: game)
+            } else {
+                VStack(spacing: 0) {
+                    topLine(h)
+                    if expanded { details(h).transition(.opacity) }
+                    Spacer()
+                    if let note = game.thunderNote {
+                        Text(note)
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.7))
+                            .padding(.bottom, 6)
+                    }
+                    if let f = game.fact {
+                        Subtitle(title: f.title, text: f.text)
+                            .transition(.opacity)
+                            .padding(.horizontal, 28)
+                            .padding(.bottom, 14)
+                    }
+                    controls
+                }
             }
-            controls
         }
-        }
+        .animation(.easeInOut(duration: 0.6), value: game.introActive)
     }
 
-    // MARK: الرأس (تمويه متدرج)
-
-    private func header(_ h: HUDState) -> some View {
-        VStack(spacing: 6) {
-            HStack {
-                Button { game.pause() } label: {
-                    Image(systemName: "pause.fill").font(.system(size: 15, weight: .bold))
-                        .frame(width: 34, height: 34).background(Circle().fill(.white.opacity(0.12)))
-                }
-                Spacer()
-                Text(Content.zones[min(h.zone, Content.zones.count - 1)].title)
-                    .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
-                Spacer()
-                VStack(spacing: 0) {
-                    Text(Format.warp(h.warp)).font(.caption.bold().monospacedDigit())
-                    Text("تسريع الزمن").font(.system(size: 8))
-                }
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Capsule().fill(h.warp > 1.5 ? Color.orange.opacity(0.35) : Color.white.opacity(0.12)))
+    // سطر واحد رفيع في الأعلى؛ اللمس يفتح كل القيم
+    private func topLine(_ h: HUDState) -> some View {
+        HStack(spacing: 10) {
+            Button { game.pause() } label: {
+                Image(systemName: "pause.fill").font(.system(size: 11, weight: .bold))
+                    .frame(width: 26, height: 26).background(Circle().fill(.white.opacity(0.10)))
             }
+            Button {
+                withAnimation(.easeInOut(duration: 0.3)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    Text((h.altitudeM >= 0 ? "↑ " : "↓ ") + Format.km(abs(h.altitudeM)))
+                    Text("\(Format.num(h.speed)) م/ث")
+                    Text(Format.pressure(h.pressure))
+                    Text("\(Format.num(h.temperature)) K")
+                    Text(Format.warp(h.warp)).foregroundStyle(h.warp > 1.5 ? .orange : .white)
+                }
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .foregroundStyle(.white.opacity(0.85))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 4)
+        .padding(.bottom, 18)
+        .frame(maxWidth: .infinity)
+        .background(ProgressiveBlurBackground().opacity(0.6).ignoresSafeArea(edges: .top))
+    }
+
+    private func details(_ h: HUDState) -> some View {
+        VStack(spacing: 6) {
+            Text(Content.zones[min(h.zone, Content.zones.count - 1)].title).font(.caption.bold())
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                stat(h.altitudeM >= 0 ? "الارتفاع" : "العمق", Format.km(abs(h.altitudeM)))
-                stat("السرعة", "\(Format.num(h.speed)) م/ث")
                 stat("ماخ", h.mach > 0 ? String(format: "%.2f", h.mach) : "—")
                 stat("الجاذبية", String(format: "%.2f م/ث²", h.gravity))
-                stat("الضغط", Format.pressure(h.pressure))
-                stat("الحرارة", "\(Format.num(h.temperature)) K")
                 stat("الكثافة", h.density < 0.001 ? String(format: "%.1e", h.density) : "\(Format.num(h.density, h.density < 10 ? 3 : 0)) كغ/م³")
                 stat("سرعة الصوت", "\(Format.num(h.soundSpeed)) م/ث")
                 stat("الرياح", "\(Format.num(h.wind * 3.6)) كم/س")
+                stat("التسارع", String(format: "%.1f g", h.accelG))
+                stat("التسخين", Format.heat(h.heat))
+                stat("الزمن الحقيقي", Format.duration(h.simTime))
+                stat("تسريع الزمن", Format.warp(h.warp))
             }
-            HStack(spacing: 8) {
-                Text("البدلة").font(.caption2)
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.15))
-                        Capsule().fill(h.integrity < 30 ? Color.red : Color.cyan)
-                            .frame(width: g.size.width * CGFloat(max(0, h.integrity) / 100))
-                    }
-                }
-                .frame(height: 7)
-                Text("\(Int(h.integrity))%").font(.caption2.monospacedDigit())
-                if h.heat > 1e5 {
-                    Text("🔥 \(Format.heat(h.heat))").font(.caption2.monospacedDigit()).foregroundStyle(.orange)
-                }
-            }
-            HStack(spacing: 10) {
-                Text("التسارع \(String(format: "%.1f", h.accelG)) g").font(.caption2.monospacedDigit())
-                Text("الزمن الحقيقي \(Format.duration(h.simTime))").font(.caption2.monospacedDigit())
-                if h.quasi { Text("سرعة حدية").font(.caption2).foregroundStyle(.yellow) }
-            }
-            .foregroundStyle(.white.opacity(0.75))
+            if h.quasi { Text("وضع السرعة الحدية").font(.caption2).foregroundStyle(.yellow) }
             if h.junoAudio {
                 Text("🎧 بيانات راديو حقيقية من جونو محوّلة لصوت، مو صوت مسموع في الفراغ")
                     .font(.system(size: 10)).foregroundStyle(.cyan)
             }
         }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 16).fill(.ultraThinMaterial))
         .padding(.horizontal, 12)
-        .padding(.top, 6)
-        .padding(.bottom, 26)
-        .background(ProgressiveBlurBackground().ignoresSafeArea(edges: .top))
     }
 
     private func stat(_ t: String, _ v: String) -> some View {
@@ -103,58 +101,124 @@ struct HUDView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 9).fill(.black.opacity(0.25)))
     }
 
-    // MARK: التحكم
-
+    // التحكم: مخفي افتراضيًا، يظهر بزر صغير
     private var controls: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Text("بطن").font(.caption2)
-                Slider(value: $game.pose, in: 0...1)
-                    .tint(.orange)
-                Text("رأس").font(.caption2)
+            if showControls {
+                HStack(spacing: 8) {
+                    Text("بطن").font(.caption2)
+                    Slider(value: $game.pose, in: 0...1).tint(.orange)
+                    Text("رأس").font(.caption2)
+                }
+                .padding(.horizontal, 6)
+                HStack(spacing: 10) {
+                    HoldButton(icon: "arrow.turn.up.right", label: "يمين") { game.setTurn($0 ? -1 : 0) }
+                    HoldButton(icon: "arrow.up.forward", label: "انزلاق") { game.setTrack($0 ? 1 : 0) }
+                    HoldButton(icon: "arrow.turn.up.left", label: "يسار") { game.setTurn($0 ? 1 : 0) }
+                    smallButton(game.firstPerson ? "person.fill.viewfinder" : "eye", game.firstPerson ? "من الخلف" : "الخوذة", game.firstPerson) { game.firstPerson.toggle() }
+                    smallButton("scope", "الكاميرا", false) { game.resetCamera() }
+                    smallButton("gyroscope", "جيرو", game.gyro) { game.gyro.toggle() }
+                }
             }
-            .padding(.horizontal, 6)
-            HStack(spacing: 12) {
-                HoldButton(icon: "arrow.turn.up.right", label: "يمين") { game.setTurn($0 ? -1 : 0) }
-                HoldButton(icon: "arrow.up.forward", label: "انزلاق") { game.setTrack($0 ? 1 : 0) }
-                HoldButton(icon: "arrow.turn.up.left", label: "يسار") { game.setTurn($0 ? 1 : 0) }
-                Button { game.resetCamera() } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: "scope").font(.title3)
-                        Text("الكاميرا").font(.system(size: 9))
-                    }
-                    .frame(width: 54, height: 54)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(.black.opacity(0.4)))
-                }
-                Button { game.firstPerson.toggle() } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: game.firstPerson ? "person.fill.viewfinder" : "eye").font(.title3)
-                        Text(game.firstPerson ? "من الخلف" : "الخوذة").font(.system(size: 9))
-                    }
-                    .frame(width: 54, height: 54)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(game.firstPerson ? Color.orange.opacity(0.5) : Color.black.opacity(0.4)))
-                }
-                Button { game.gyro.toggle() } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: "gyroscope").font(.title3)
-                        Text("جيرو").font(.system(size: 9))
-                    }
-                    .frame(width: 54, height: 54)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(game.gyro ? Color.orange.opacity(0.5) : Color.black.opacity(0.4)))
-                }
+            Button {
+                withAnimation(.easeInOut(duration: 0.3)) { showControls.toggle() }
+            } label: {
+                Image(systemName: showControls ? "chevron.down" : "slider.horizontal.3")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 44, height: 28)
+                    .background(Capsule().fill(.white.opacity(0.10)))
             }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 12)
-        .padding(.bottom, 10)
-        .padding(.top, 18)
-        .background(
-            LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea(edges: .bottom)
-        )
+        .padding(.bottom, 8)
+    }
+
+    private func smallButton(_ icon: String, _ label: String, _ on: Bool, _ a: @escaping () -> Void) -> some View {
+        Button(action: a) {
+            VStack(spacing: 2) {
+                Image(systemName: icon).font(.system(size: 16))
+                Text(label).font(.system(size: 9))
+            }
+            .frame(width: 50, height: 50)
+            .background(RoundedRectangle(cornerRadius: 14).fill(on ? Color.orange.opacity(0.45) : Color.black.opacity(0.35)))
+        }
+    }
+}
+
+/// ترجمة سينمائية في منتصف الأسفل
+struct Subtitle: View {
+    let title: String
+    let text: String
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(red: 1, green: 0.85, blue: 0.6))
+            Text(text).font(.system(size: 13)).multilineTextAlignment(.center)
+                .foregroundStyle(.white.opacity(0.92))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .shadow(color: .black.opacity(0.9), radius: 6)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// الأشرطة السينمائية وبطاقة العنوان والترجمة أثناء المقدمة
+struct CinematicOverlay: View {
+    @ObservedObject var game: GameController
+    var body: some View {
+        GeometryReader { g in
+            let bar = (g.size.height - g.size.width * 1.0) / 2 * game.letterbox
+            ZStack {
+                VStack(spacing: 0) {
+                    Rectangle().fill(.black).frame(height: max(0, bar * 0.55))
+                    Spacer()
+                    Rectangle().fill(.black).frame(height: max(0, bar * 0.55))
+                }
+                .ignoresSafeArea()
+                if game.titleAlpha > 0.001 {
+                    ZStack {
+                        Color.black.opacity(min(1, game.titleAlpha * 1.2)).ignoresSafeArea()
+                        VStack(spacing: 10) {
+                            Text("السقوط في الكواكب")
+                                .font(.system(size: 30, weight: .light, design: .serif))
+                                .tracking(4)
+                            Text("المشتري — البقعة الحمراء العظيمة")
+                                .font(.system(size: 13, weight: .regular, design: .serif))
+                                .foregroundStyle(.white.opacity(0.7))
+                        }
+                        .opacity(game.titleAlpha)
+                    }
+                }
+                VStack {
+                    Spacer()
+                    if let c = game.introCaption {
+                        Text(c)
+                            .font(.system(size: 14, weight: .regular, design: .serif))
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .shadow(color: .black, radius: 6)
+                            .padding(.horizontal, 30)
+                            .padding(.bottom, max(24, bar * 0.55 + 16))
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 1.2), value: game.introCaption)
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button("تخطي") { game.skipIntro() }
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.6))
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                    }
+                    Spacer()
+                }
+                .padding(.top, 4)
+            }
+            .foregroundStyle(.white)
+        }
     }
 }
 
@@ -266,9 +330,11 @@ struct HelmetOverlay: View {
                         .frame(width: w * 0.95, height: h * 0.32)
                         .offset(y: h * 0.42)
                         .blur(radius: 18)
-                    // توهج الحرارة على الزجاج
-                    Rectangle()
-                        .fill(RadialGradient(colors: [Color.orange.opacity(0.35 * glow), .clear], center: .bottom, startRadius: 0, endRadius: h * 0.7))
+                    // توهج حراري رفيع على حواف الزجاج فقط
+                    Ellipse()
+                        .stroke(Color(red: 1, green: 0.55, blue: 0.25).opacity(0.45 * glow), lineWidth: 14)
+                        .frame(width: w * 1.04, height: h * 0.92)
+                        .blur(radius: 12)
                         .blendMode(.screen)
                 }
                 .frame(width: w, height: h)

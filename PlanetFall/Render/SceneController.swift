@@ -21,12 +21,27 @@ final class SceneController: NSObject {
     private var gyroYaw: Float = 0, gyroPitch: Float = 0
     var shake: Float = 0
     /// منظور الشخص الأول من داخل الخوذة
-    var firstPerson = false {
+    var firstPerson = true {
         didSet {
             body.isHidden = firstPerson
+            arms.isHidden = !firstPerson
             camPitch = firstPerson ? -1.15 : -0.95
         }
     }
+    /// تتحكم بها اللقطات السينمائية
+    var fovOverride: Float?
+    var focusOverride: Float?
+    private let arms = SCNNode()
+    private let flareRoot = SCNNode()
+    private var flareNodes: [(SCNNode, Float)] = []
+    private let streakFlare = SCNNode()
+    private let visorGlare = SCNNode()
+    private let sunDisk = SCNNode()
+    private let grain = SCNNode()
+    private var grainMat = SCNMaterial()
+    private var gradeKey = -1
+    private var sunFactor: Float = 1
+    private var focusKick: Float = 0
     private var bobT: Float = 0
 
     // اللاعب
@@ -90,6 +105,10 @@ final class SceneController: NSObject {
         buildParticles()
         spriteImg = Procedural.spriteImage()
         view.pointOfView = cameraNode
+        buildArms()
+        buildCinematic()
+        body.isHidden = firstPerson
+        arms.isHidden = !firstPerson
         addGestures()
     }
 
@@ -107,16 +126,23 @@ final class SceneController: NSObject {
         cam.minimumExposure = -3
         cam.maximumExposure = 3
         cam.whitePoint = 1.6
-        cam.bloomIntensity = 1.3
-        cam.bloomThreshold = 0.9
-        cam.bloomBlurRadius = 12
-        cam.motionBlurIntensity = 0.35
-        cam.vignettingPower = 0.6
-        cam.vignettingIntensity = 0.5
-        cam.colorFringeStrength = 0.5
-        cam.colorFringeIntensity = 0.4
-        cam.saturation = 1.08
-        cam.contrast = 0.12
+        // درجة سينمائية: توهج خفيف، بلا ضبابية حركة، عمق ميدان، وجدول ألوان (LUT) بمنحنى شبيه بـACES
+        cam.bloomIntensity = 0.35
+        cam.bloomThreshold = 1.2
+        cam.bloomBlurRadius = 10
+        cam.motionBlurIntensity = 0
+        cam.vignettingPower = 0.8
+        cam.vignettingIntensity = 0.6
+        cam.colorFringeStrength = 0.25
+        cam.colorFringeIntensity = 0.25
+        cam.saturation = 1.0
+        cam.contrast = 0
+        cam.wantsDepthOfField = true
+        cam.focusDistance = 400
+        cam.fStop = 4
+        cam.apertureBladeCount = 7
+        cam.focalBlurSampleCount = 6
+        cam.colorGrading.contents = Grade.lut(tint: SIMD3(1, 0.97, 0.92), lift: 0.03, sat: 1.0)
         cameraNode.camera = cam
         scene.rootNode.addChildNode(rigYaw)
         rigYaw.addChildNode(rigPitch)
@@ -218,8 +244,10 @@ final class SceneController: NSObject {
         lm.shaderModifiers = [.fragment: """
         float3 n = normalize(_surface.normal);
         float3 v = normalize(_surface.view);
-        float f = pow(1.0 - abs(dot(n, v)), 5.0);
-        _output.color = float4(float3(0.85, 0.80, 0.70) * f * 1.6, 1.0);
+        float r = 1.0 - abs(dot(n, v));
+        float thin = pow(r, 9.0);   // خط الضباب الأزرق الرفيع عند الحافة (تشتت)
+        float wide = pow(r, 3.5);   // توهج كهرماني أعرض
+        _output.color = float4(float3(0.55, 0.72, 1.0) * thin * 2.2 + float3(0.9, 0.72, 0.5) * wide * 0.35, 1.0);
         """]
         limb.materials = [lm]
         let limbNode = SCNNode(geometry: limb)
@@ -461,12 +489,17 @@ final class SceneController: NSObject {
             let by = sin(bobT * 0.9) * 0.004 + sin(bobT * 11.1) * 0.01 * bob + sy * 0.25
             rigYaw.position = SCNVector3(0, 0.25, 0)
             cameraNode.position = SCNVector3(bx, by, 0)
-            cameraNode.camera?.fieldOfView = 82
+            cameraNode.camera?.fieldOfView = CGFloat(fovOverride ?? 80)
+            // الذراعان تتأرجحان قليلًا مع الاضطراب
+            arms.position = SCNVector3(-bx * 2, -by * 2 + sin(bobT * 0.8) * 0.006, 0)
+            arms.eulerAngles = SCNVector3(sin(bobT * 0.6) * 0.03 + sy * 0.4, sin(bobT * 0.45) * 0.04, sx * 0.5)
         } else {
             rigYaw.position = SCNVector3(0, 0, 0)
             cameraNode.position = SCNVector3(sx, sy, camDist)
-            cameraNode.camera?.fieldOfView = 70
+            cameraNode.camera?.fieldOfView = CGFloat(fovOverride ?? 60)
         }
+        let f = focusOverride ?? (firstPerson ? 400 : camDist)
+        cameraNode.camera?.focusDistance = CGFloat(focusKick > 0 ? 0.55 : f)
     }
 
     // MARK: - التحديث كل إطار
@@ -488,6 +521,7 @@ final class SceneController: NSObject {
         }
         shake = max(0, shake - Float(dt) * 3)
         bobT += Float(dt)
+        focusKick = max(0, focusKick - Float(dt))
         let turb = Float(min(1, log10(1 + sim.dynamicPressure) / 6))
         shake = max(shake, turb * 0.6 * Float(sim.mach > 0.8 && sim.mach < 1.3 ? 2 : 1))
         applyCamera()
@@ -507,7 +541,7 @@ final class SceneController: NSObject {
         let dp = simd_normalize(SIMD3<Float>(Float(-tan(tn)), 1, Float(tan(te))))
         planet.simdOrientation = simd_quatf(from: dp, to: SIMD3<Float>(0, 1, 0))
         planet.position = SCNVector3(0, Float(-(R + zkm)), 0)
-        let planetVis = Float(max(0, min(1, (zkm - 12) / 40)))
+        let planetVis = Float(max(0, min(1, (zkm - 8) / 12)))
         backdrop.isHidden = planetVis <= 0.001
         for m in planetMaterials { m.transparency = CGFloat(planetVis) }
 
@@ -519,6 +553,7 @@ final class SceneController: NSObject {
         tau += max(0, -z - 70_000) / 40_000
         let sunF = exp(-tau)
         sun.light?.intensity = CGFloat(1600 * sunF)
+        sunFactor = Float(sunF)
 
         // لون السماء والضباب
         let thermal = Procedural.blackbody(med.temperature)
@@ -591,9 +626,9 @@ final class SceneController: NSObject {
 
         let q = sim.heatFlux
         let plasmaLevel = max(0, min(1, (log10(max(q, 1)) / 7 - 0.55) / 0.45))
-        plasma.birthRate = CGFloat(plasmaLevel * 900)
+        plasma.birthRate = CGFloat(plasmaLevel * 60)   // خفيف جدًا: بلا اندفاع بلازما
         plasma.particleColor = Procedural.color(Procedural.mix(SIMD3(1, 0.5, 0.15), SIMD3(1, 0.95, 0.85), Float(plasmaLevel)), 0.9)
-        playerGlow.light?.intensity = CGFloat(plasmaLevel * 4000 + Double(glow) * 300)
+        playerGlow.light?.intensity = CGFloat(plasmaLevel * 500 + Double(glow) * 200)
         if plasmaLevel > 0.2 { shake = max(shake, Float(plasmaLevel)) }
 
         var inDeck = -1
@@ -610,7 +645,10 @@ final class SceneController: NSObject {
 
         // البرق
         updateLightning(sim: sim, dt: dt)
+        updateCinematic(sim: sim, dt: dt, glow: glow)
     }
+
+    func rackFocus() { focusKick = 0.8 }
 
     private func smooth(_ start: Double, _ end: Double, _ z: Double) -> Double {
         // 0 فوق start، 1 تحت end
@@ -727,4 +765,291 @@ final class SceneController: NSObject {
     }
 
     func addImpact(_ amount: Float) { shake = max(shake, amount) }
+
+    // MARK: - السينما: الذراعان، الوهج، الحبيبات، الدرجة اللونية
+
+    private func buildArms() {
+        let suit = pbr(UIColor(white: 0.13, alpha: 1), metal: 0.2, rough: 0.6)
+        let ring = pbr(UIColor(white: 0.55, alpha: 1), metal: 1, rough: 0.25)
+        let stripe = pbr(UIColor(red: 0.95, green: 0.5, blue: 0.15, alpha: 1), metal: 0, rough: 0.5)
+        let glove = pbr(UIColor(white: 0.08, alpha: 1), metal: 0.1, rough: 0.75)
+        let led = SCNMaterial()
+        led.lightingModel = .constant
+        led.diffuse.contents = UIColor.red
+        led.emission.contents = UIColor(red: 1, green: 0.1, blue: 0.05, alpha: 1)
+        led.emission.intensity = 4
+        func arm(side: Float) -> SCNNode {
+            let root = SCNNode()
+            let fore = SCNNode(geometry: SCNCapsule(capRadius: 0.055, height: 0.42))
+            fore.geometry?.materials = [suit]
+            fore.eulerAngles.x = -.pi / 2
+            fore.position = SCNVector3(0, 0, 0.1)
+            root.addChildNode(fore)
+            for k in 0..<2 {
+                let r = SCNNode(geometry: SCNTorus(ringRadius: 0.058, pipeRadius: 0.012))
+                r.geometry?.materials = [ring]
+                r.eulerAngles.x = .pi / 2
+                r.position = SCNVector3(0, 0, -0.08 + Float(k) * 0.03)
+                root.addChildNode(r)
+            }
+            let st = SCNNode(geometry: SCNBox(width: 0.012, height: 0.004, length: 0.3, chamferRadius: 0.002))
+            st.geometry?.materials = [stripe]
+            st.position = SCNVector3(side * 0.03, 0.05, 0.12)
+            root.addChildNode(st)
+            let light = SCNNode(geometry: SCNSphere(radius: 0.006))
+            light.geometry?.materials = [led]
+            light.position = SCNVector3(side * -0.02, 0.055, -0.04)
+            root.addChildNode(light)
+            let palm = SCNNode(geometry: SCNBox(width: 0.09, height: 0.03, length: 0.09, chamferRadius: 0.015))
+            palm.geometry?.materials = [glove]
+            palm.position = SCNVector3(0, 0, -0.15)
+            root.addChildNode(palm)
+            for i in 0..<4 {
+                let fg = SCNNode(geometry: SCNCapsule(capRadius: 0.011, height: 0.075))
+                fg.geometry?.materials = [glove]
+                fg.eulerAngles = SCNVector3(-.pi / 2 + 0.35, 0, 0)
+                fg.position = SCNVector3(-0.033 + Float(i) * 0.022, 0.004, -0.215)
+                root.addChildNode(fg)
+            }
+            let th = SCNNode(geometry: SCNCapsule(capRadius: 0.012, height: 0.06))
+            th.geometry?.materials = [glove]
+            th.eulerAngles = SCNVector3(-.pi / 2, 0, side * 0.9)
+            th.position = SCNVector3(side * -0.055, 0, -0.16)
+            root.addChildNode(th)
+            return root
+        }
+        let l = arm(side: 1)
+        l.position = SCNVector3(-0.2, -0.17, -0.2)
+        l.eulerAngles = SCNVector3(0.25, -0.35, 0.2)
+        let r = arm(side: -1)
+        r.position = SCNVector3(0.22, -0.2, -0.22)
+        r.eulerAngles = SCNVector3(0.3, 0.4, -0.25)
+        arms.addChildNode(l)
+        arms.addChildNode(r)
+        let fill = SCNLight()
+        fill.type = .omni
+        fill.intensity = 40
+        fill.color = UIColor(red: 1, green: 0.85, blue: 0.75, alpha: 1)
+        fill.attenuationEndDistance = 1.5
+        let fn = SCNNode(); fn.light = fill; fn.position = SCNVector3(0, 0.1, 0)
+        arms.addChildNode(fn)
+        cameraNode.addChildNode(arms)
+    }
+
+    private func overlayPlane(_ w: CGFloat, _ h: CGFloat, _ img: UIImage, _ order: Int) -> SCNNode {
+        let p = SCNPlane(width: w, height: h)
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = UIColor.black
+        m.emission.contents = img
+        m.blendMode = .add
+        m.readsFromDepthBuffer = false
+        m.writesToDepthBuffer = false
+        p.materials = [m]
+        let n = SCNNode(geometry: p)
+        n.renderingOrder = order
+        return n
+    }
+
+    private func buildCinematic() {
+        // قرص الشمس البعيد
+        let sd = overlayPlane(1, 1, Procedural.softDot(size: 128), -250)
+        sd.constraints = [SCNBillboardConstraint()]
+        sd.geometry?.firstMaterial?.emission.intensity = 6
+        sunDisk.addChildNode(sd)
+        scene.rootNode.addChildNode(sunDisk)
+
+        // عدسة أنامورفية: خط أفقي طويل + أشباح على المحور
+        flareRoot.position = SCNVector3(0, 0, -1)
+        cameraNode.addChildNode(flareRoot)
+        let streak = overlayPlane(3.2, 0.05, Grade.streak(), 3000)
+        streakFlare.addChildNode(streak)
+        flareRoot.addChildNode(streakFlare)
+        let ghosts: [(Float, CGFloat, UIColor)] = [
+            (0.45, 0.10, UIColor(red: 0.4, green: 0.6, blue: 1, alpha: 1)),
+            (-0.25, 0.16, UIColor(red: 0.5, green: 0.9, blue: 0.8, alpha: 1)),
+            (-0.7, 0.07, UIColor(red: 1, green: 0.6, blue: 0.4, alpha: 1)),
+            (-1.15, 0.22, UIColor(red: 0.45, green: 0.55, blue: 1, alpha: 1))
+        ]
+        for g in ghosts {
+            let n = overlayPlane(g.1, g.1, Grade.ring(), 3001)
+            n.geometry?.firstMaterial?.multiply.contents = g.2
+            n.geometry?.firstMaterial?.emission.intensity = 0
+            flareRoot.addChildNode(n)
+            flareNodes.append((n, g.0))
+        }
+        // وهج زجاج الخوذة (انعكاس منتشر يتبع اتجاه الشمس)
+        let vg = overlayPlane(1.6, 1.6, Procedural.softDot(size: 128), 3002)
+        visorGlare.addChildNode(vg)
+        flareRoot.addChildNode(visorGlare)
+
+        // حبيبات فيلم خفيفة
+        let gp = SCNPlane(width: 4, height: 4)
+        grainMat.lightingModel = .constant
+        grainMat.diffuse.contents = UIColor.black
+        grainMat.emission.contents = Grade.grain()
+        grainMat.emission.wrapS = .repeat
+        grainMat.emission.wrapT = .repeat
+        grainMat.blendMode = .add
+        grainMat.transparency = 0.06
+        grainMat.readsFromDepthBuffer = false
+        grainMat.writesToDepthBuffer = false
+        gp.materials = [grainMat]
+        grain.geometry = gp
+        grain.position = SCNVector3(0, 0, -0.9)
+        grain.renderingOrder = 3100
+        cameraNode.addChildNode(grain)
+    }
+
+    private func updateCinematic(sim: Simulation, dt: Double, glow: Float) {
+        // اتجاه الشمس (عكس اتجاه الضوء)
+        let lightDir = sun.presentation.simdWorldFront
+        let toSun = -simd_normalize(lightDir)
+        let camPos = cameraNode.presentation.simdWorldPosition
+        sunDisk.simdPosition = camPos + toSun * 60_000
+        sunDisk.scale = SCNVector3(2600, 2600, 2600)
+        sunDisk.opacity = CGFloat(max(0, sunFactor * 1.2 - 0.2))
+
+        let d = cameraNode.presentation.simdConvertVector(toSun, from: nil)
+        let facing = max(0, -d.z)
+        let vis = sunFactor * powf(facing, 2)
+        if d.z < -0.05 {
+            let sx = d.x / -d.z, sy = d.y / -d.z
+            let fov = Float((cameraNode.camera?.fieldOfView ?? 70) * .pi / 180)
+            let scale = 1 / tanf(fov / 2)
+            let px = sx, py = sy
+            let onScreen = max(0, 1 - max(abs(px * scale) - 1, 0) * 2)
+            let a = vis * onScreen
+            streakFlare.position = SCNVector3(px, py, 0)
+            streakFlare.childNodes.first?.geometry?.firstMaterial?.emission.intensity = CGFloat(a * 1.3)
+            for (n, t) in flareNodes {
+                n.position = SCNVector3(px * t, py * t, 0)
+                n.geometry?.firstMaterial?.emission.intensity = CGFloat(a * 0.35)
+            }
+        } else {
+            streakFlare.childNodes.first?.geometry?.firstMaterial?.emission.intensity = 0
+            for (n, _) in flareNodes { n.geometry?.firstMaterial?.emission.intensity = 0 }
+        }
+        // انعكاس على الزجاج: قوي عند مواجهة الشمس، وحافة خفيفة عند الابتعاد
+        let gx = max(-0.9, min(0.9, d.x)) * 0.6, gy = max(-0.9, min(0.9, d.y)) * 0.6
+        visorGlare.position = SCNVector3(gx, gy, 0)
+        let glare = firstPerson ? (sunFactor * (0.06 + 0.5 * powf(facing, 3))) : 0
+        visorGlare.childNodes.first?.geometry?.firstMaterial?.emission.intensity = CGFloat(glare)
+        visorGlare.childNodes.first?.geometry?.firstMaterial?.emission.contents = UIColor(red: 1, green: 0.92, blue: 0.8, alpha: 1)
+        visorGlare.childNodes.first?.geometry?.firstMaterial?.multiply.contents = Procedural.softDot(size: 128)
+
+        // الحبيبات تتحرك كل إطار
+        let o = Float.random(in: 0...1), p = Float.random(in: 0...1)
+        grainMat.emission.contentsTransform = SCNMatrix4Translate(SCNMatrix4MakeScale(3, 3, 1), o, p, 0)
+
+        // جدول الألوان حسب الطبقة
+        let z = sim.z
+        var key = 0
+        if z > 60_000 { key = 0 }          // فضاء: محايد بارد
+        else if z > 0 { key = 1 }          // فوق الغيوم: كريمي دافئ
+        else if z > -35_000 { key = 2 }    // NH₄SH: بني
+        else if z > -150_000 { key = 3 }   // الماء: أزرق فولاذي
+        else if z > -1_000_000 { key = 4 } // الأعماق: بني داكن
+        else { key = 5 }                   // الداخل: توهج
+        let grs = JupiterModel.shared.grsEllipse(x: sim.x, y: sim.y) < 1 && z > -5_000 && z < 60_000
+        if grs && key == 1 { key = 6 }
+        if key != gradeKey {
+            gradeKey = key
+            let t: [SIMD3<Float>] = [
+                SIMD3(0.95, 0.98, 1.05), SIMD3(1.05, 0.98, 0.88), SIMD3(1.0, 0.88, 0.74),
+                SIMD3(0.84, 0.93, 1.06), SIMD3(0.95, 0.82, 0.70), SIMD3(1.0, 0.9, 0.85), SIMD3(1.08, 0.9, 0.82)
+            ]
+            let sat: [Float] = [0.95, 1.0, 0.95, 0.85, 0.8, 0.9, 1.05]
+            SCNTransaction.begin()
+            SCNTransaction.animationDuration = 2
+            cameraNode.camera?.colorGrading.contents = Grade.lut(tint: t[key], lift: 0.025, sat: sat[key])
+            SCNTransaction.commit()
+        }
+    }
+}
+
+/// أدوات الدرجة اللونية والعدسة (تُولَّد إجرائيًا).
+enum Grade {
+    /// جدول ألوان ثلاثي الأبعاد 16³ بصيغة SceneKit (عرض 16 × ارتفاع 256): منحنى فيلمي شبيه بـACES + لون + رفع السواد.
+    static func lut(tint: SIMD3<Float>, lift: Float, sat: Float) -> UIImage {
+        let n = 16
+        let w = n, h = n * n
+        var px = [UInt8](repeating: 255, count: w * h * 4)
+        func aces(_ x: Float) -> Float {
+            // منحنى Narkowicz المختصر، مع إعادة تطبيع لأن المدخل مُحوَّل نغميًا مسبقًا
+            let v = x * 1.35
+            let y = (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)
+            let n1: Float = 1.35
+            let m = (n1 * (2.51 * n1 + 0.03)) / (n1 * (2.43 * n1 + 0.59) + 0.14)
+            return min(1, max(0, y / m))
+        }
+        for b in 0..<n {
+            for g in 0..<n {
+                for r in 0..<n {
+                    var c = SIMD3<Float>(Float(r), Float(g), Float(b)) / Float(n - 1)
+                    let l = simd_dot(c, SIMD3(0.2126, 0.7152, 0.0722))
+                    c = SIMD3(repeating: l) + (c - SIMD3(repeating: l)) * sat
+                    c = c * tint
+                    c = SIMD3(aces(c.x), aces(c.y), aces(c.z))
+                    c = SIMD3(repeating: lift) + c * (1 - lift)
+                    let i = ((b * n + g) * w + r) * 4
+                    px[i] = UInt8(max(0, min(255, c.x * 255)))
+                    px[i + 1] = UInt8(max(0, min(255, c.y * 255)))
+                    px[i + 2] = UInt8(max(0, min(255, c.z * 255)))
+                }
+            }
+        }
+        return image(px, w, h)
+    }
+
+    static func streak() -> UIImage {
+        let w = 256, h = 16
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let u = abs(Float(x) / Float(w - 1) * 2 - 1)
+                let v = abs(Float(y) / Float(h - 1) * 2 - 1)
+                let a = powf(max(0, 1 - u), 2.2) * expf(-v * v * 6)
+                let i = (y * w + x) * 4
+                px[i] = UInt8(150 * a); px[i + 1] = UInt8(190 * a); px[i + 2] = UInt8(255 * a); px[i + 3] = 255
+            }
+        }
+        return image(px, w, h)
+    }
+
+    static func ring() -> UIImage {
+        let s = 64
+        var px = [UInt8](repeating: 0, count: s * s * 4)
+        for y in 0..<s {
+            for x in 0..<s {
+                let dx = Float(x) / Float(s - 1) * 2 - 1, dy = Float(y) / Float(s - 1) * 2 - 1
+                let r = sqrtf(dx * dx + dy * dy)
+                let a = r > 1 ? 0 : (0.25 + 0.75 * powf(r, 4)) * (1 - powf(r, 12))
+                let i = (y * s + x) * 4
+                px[i] = UInt8(255 * a); px[i + 1] = UInt8(255 * a); px[i + 2] = UInt8(255 * a); px[i + 3] = 255
+            }
+        }
+        return image(px, s, s)
+    }
+
+    static func grain() -> UIImage {
+        let s = 256
+        var px = [UInt8](repeating: 0, count: s * s * 4)
+        var g = SystemRandomNumberGenerator()
+        for i in 0..<(s * s) {
+            let v = UInt8.random(in: 0...255, using: &g)
+            px[i * 4] = v; px[i * 4 + 1] = v; px[i * 4 + 2] = v; px[i * 4 + 3] = 255
+        }
+        return image(px, s, s)
+    }
+
+    private static func image(_ px: [UInt8], _ w: Int, _ h: Int) -> UIImage {
+        let data = Data(px) as CFData
+        let provider = CGDataProvider(data: data)!
+        let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                         space: CGColorSpaceCreateDeviceRGB(),
+                         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        return UIImage(cgImage: cg)
+    }
 }

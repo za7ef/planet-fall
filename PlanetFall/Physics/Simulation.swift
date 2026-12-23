@@ -29,7 +29,9 @@ final class Simulation {
     // الزمن
     var warp = 1.0
     var invulnerable = true    // البدلة لا تنهار (طلب المستخدم)؛ الحرارة للعرض فقط
-    var zoneSeconds = 45.0     // وضع العرض التجريبي يقلّلها
+    var zoneSeconds = 60.0
+    /// الطبقات العليا أبطأ إيقاعًا ليأخذ اللاعب وقته في المنظر
+    let zoneWeights: [Double] = [1.2, 1.6, 1.1, 1.0, 0.8, 0.7, 0.7, 0.7, 0.7]     // وضع العرض التجريبي يقلّلها
     var simTime = 0.0
     var realTime = 0.0
 
@@ -56,6 +58,7 @@ final class Simulation {
         medium = model.medium(at: z)
     }
 
+    let startZ = 1_000_000.0
     var cda: Double { cdaBelly + (cdaHeadDown - cdaBelly) * pose }
     var speed: Double { sqrt(vx * vx + vy * vy + vz * vz) }
     var depthBelowOneBar: Double { -z }
@@ -75,9 +78,9 @@ final class Simulation {
 
         // تسريع الزمن: كل منطقة تأخذ تقريبًا 45 ثانية حقيقية
         zone = zoneIndex(for: z)
-        let top = zone == 0 ? 1_000_000.0 : bounds[zone - 1]
+        let top = min(zone == 0 ? 1_000_000.0 : bounds[zone - 1], startZ)
         let thickness = top - bounds[zone]
-        let target = max(1.0, min(1.0e7, thickness / (max(abs(vz), 1.0) * zoneSeconds)))
+        let target = max(1.0, min(2.0e6, thickness / (max(abs(vz), 1.0) * zoneSeconds * zoneWeights[min(zone, zoneWeights.count - 1)])))
         warp = exp(log(warp) + (log(target) - log(warp)) * min(1.0, dt * 1.5))
         let ds = dt * warp
         simTime += ds

@@ -39,7 +39,15 @@ final class GameController: ObservableObject {
     @Published var thunderNote: String?
     @Published var gyro = false { didSet { scene?.gyroEnabled = gyro } }
     @Published var pose: Double = 0 { didSet { sim.pose = pose } }
-    @Published var firstPerson = false { didSet { scene?.firstPerson = firstPerson } }
+    @Published var firstPerson = true { didSet { scene?.firstPerson = firstPerson } }
+    /// حالة المقدمة السينمائية
+    @Published var introActive = false
+    @Published var letterbox: Double = 0
+    @Published var titleAlpha: Double = 0
+    @Published var introCaption: String?
+    private var introT = 0.0
+    let introLength = 54.0
+    private var scoreLevel: Float = 0
 
     private(set) var sim = Simulation()
     private(set) var scene: SceneController?
@@ -75,13 +83,21 @@ final class GameController: ObservableObject {
     func start() {
         sim = Simulation()
         sim.pose = pose
-        if demo { sim.zoneSeconds = 4; sim.invulnerable = true; scene?.lightningBoost = 6; demoT = 0 }
+        if demo { sim.zoneSeconds = 6; scene?.lightningBoost = 6 }
+        demoT = 0
+        introT = 0
+        introActive = true
+        letterbox = 1
+        titleAlpha = 0
+        introCaption = nil
+        scoreLevel = 0
         sim.onMachCross = { [weak self] slowing in self?.machCross(slowing: slowing) }
         shownZone = -1; shownEvents = []; shownLightning = false; shownSprite = false; shownMach = false
         fact = nil
         phase = .playing
         audio.start()
         scene?.resetCamera(heading: sim.heading)
+        firstPerson = false
         lastTS = 0
         link?.invalidate()
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
@@ -111,6 +127,71 @@ final class GameController: ObservableObject {
         phase = .menu
     }
 
+    func swell(_ a: Float) { scoreLevel = max(scoreLevel, a) }
+
+    func skipIntro() { if introActive { introT = max(introT, introLength - 4) } }
+
+    private func smooth(_ a: Double, _ b: Double, _ t: Double) -> Double {
+        let x = max(0, min(1, (t - a) / (b - a)))
+        return x * x * (3 - 2 * x)
+    }
+
+    /// المقدمة: بطاقة العنوان، ثم اقتراب من بعيد يُظهر الكوكب كاملًا، ثم لقطة مدارية، ثم منظور الخوذة.
+    private func runIntro(dt: Double) {
+        guard let s = scene else { return }
+        let prevT = introT
+        introT += dt
+        let t = introT
+        // الارتفاع: من 600 ألف كم إلى 1000 كم بتدرّج لوغاريتمي (اقتراب مُسرَّع، ليس سقوطًا فيزيائيًا)
+        let a0 = log(6.0e8), a1 = log(1.0e6)
+        let k = smooth(6, introLength - 4, t)
+        let alt = exp(a0 + (a1 - a0) * k)
+        sim.z = alt
+        sim.vz = 0; sim.vx = 0; sim.vy = 0
+        sim.medium = sim.model.medium(at: min(alt, 1.0e6))
+        sim.warp = 0
+        titleAlpha = t < 1.5 ? smooth(0.3, 1.5, t) : 1 - smooth(5, 7, t)
+        letterbox = 1 - smooth(introLength - 10, introLength - 3, t)
+        if t > 1 && prevT <= 1 { swell(0.5) }
+        if t > 9 && prevT <= 9 { swell(0.8) }
+
+        if t < 26 {
+            // لقطة 1: الكوكب كاملًا، دفع بطيء نحو الأسفل
+            if firstPerson { firstPerson = false }
+            s.camPitch = Float(-1.5 + 0.22 * smooth(6, 26, t))
+            s.camYaw = Float(.pi + 0.15 * sin(t * 0.05))
+            s.camDist = Float(10 - 3 * smooth(6, 26, t))
+            s.fovOverride = Float(28 + 10 * smooth(6, 26, t))
+            introCaption = t > 9 && t < 20 ? "صمت تام. لا هواء هنا، فلا صوت يصل إليك." : nil
+        } else if t < 42 {
+            // لقطة 2: دوران بطيء حول البدلة والكوكب خلفها
+            if firstPerson { firstPerson = false }
+            s.camYaw += Float(dt) * 0.10
+            s.camPitch = Float(-0.75 - 0.2 * sin((t - 26) * 0.2))
+            s.camDist = Float(4.5 - 1.0 * smooth(26, 42, t))
+            s.fovOverride = 48
+            introCaption = t > 29 && t < 38 ? "المشتري: أكبر من الأرض بـ1,300 مرة حجمًا. وتحتك البقعة الحمراء العظيمة." : nil
+        } else {
+            // لقطة 3: داخل الخوذة
+            if !firstPerson { firstPerson = true; s.rackFocus() }
+            s.fovOverride = nil
+            s.camPitch = Float(-1.35 + 0.2 * smooth(42, introLength, t))
+            introCaption = t > 45 && t < introLength - 1 ? "ارتفاعك 1,000 كم. تبدأ من السكون… والجاذبية تسحبك." : nil
+        }
+        s.update(sim: sim, dt: dt)
+        updateAudio()
+        if t >= introLength {
+            introActive = false
+            introCaption = nil
+            letterbox = 0
+            s.fovOverride = nil
+            sim = Simulation()
+            sim.pose = pose
+            if demo { sim.zoneSeconds = 6 }
+            sim.onMachCross = { [weak self] slowing in self?.machCross(slowing: slowing) }
+        }
+    }
+
     func setTurn(_ v: Double) { sim.turnInput = v }
     func setTrack(_ v: Double) { sim.trackInput = v }
     func resetCamera() { scene?.resetCamera(heading: sim.heading) }
@@ -119,14 +200,23 @@ final class GameController: ObservableObject {
         let now = l.timestamp
         let dt = lastTS == 0 ? 1.0 / 60.0 : min(0.05, now - lastTS)
         lastTS = now
+        // دورة الموسيقى الخلفية: تتلاشى ببطء بعد كل تصاعد
+        scoreLevel *= Float(exp(-dt / 14))
+        audio.params.scoreAmp = scoreLevel
+        audio.params.breathRate = 0.22 + 0.25 * min(1, (scene?.shake ?? 0))
+        if introActive {
+            runIntro(dt: dt)
+            hudTimer -= dt
+            if hudTimer <= 0 { hudTimer = 1.0 / 12.0; publishHUD() }
+            return
+        }
         if demo, let s = scene {
             demoT += dt
             // حركة كاميرا مبرمجة: دوران بطيء وتغيّر في الميل والوضعية
-            s.camYaw += Float(dt) * 0.35
-            s.camPitch = -0.6 - 0.5 * Float(sin(demoT * 0.4))
-            sim.pose = 0.5 + 0.5 * sin(demoT * 0.25)
-            sim.turnInput = sin(demoT * 0.6) > 0.7 ? 1 : 0
-            let fp = demoT > 20 && demoT < 29
+            s.camYaw += Float(dt) * 0.12
+            s.camPitch = -0.9 - 0.4 * Float(sin(demoT * 0.25))
+            sim.pose = 0.3 + 0.3 * sin(demoT * 0.2)
+            let fp = !(demoT > 24 && demoT < 32)
             if fp != firstPerson { firstPerson = fp }
         }
         sim.step(realDt: dt)
@@ -234,6 +324,7 @@ final class GameController: ObservableObject {
         }
         if !shownLightning && sim.z < 0 {
             shownLightning = true
+            swell(0.6)
             show("برق المشتري", Content.lightningFact)
         }
     }
@@ -241,6 +332,8 @@ final class GameController: ObservableObject {
     private func checkFacts() {
         if sim.zone != shownZone {
             shownZone = sim.zone
+            let sw: [Float] = [0.3, 0.7, 0.45, 0.55, 0.75, 0.5, 0.6, 0.6, 0.95]
+            swell(sw[min(sim.zone, sw.count - 1)])
             let z = Content.zones[min(sim.zone, Content.zones.count - 1)]
             show(z.title, z.fact)
         }

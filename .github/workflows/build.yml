@@ -72,11 +72,11 @@ jobs:
           sleep 2
           xcrun simctl launch "$UDID" com.za7ef.planetfall -demo
           T=0
-          for S in 4 10 16 22 28 34 40; do
+          for S in 3 10 18 30 40 50 60 70 80 90 100 112 124; do
             sleep $((S-T)); T=$S
             xcrun simctl io "$UDID" screenshot "preview/PlanetFall-${S}s.png" || true
           done
-          sleep 2
+          sleep 3
           kill -INT $REC; wait $REC || true
           ls -lh preview
       - name: رفع المعاينة كملفات

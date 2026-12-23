@@ -8,6 +8,12 @@ final class SynthParams {
     var rumbleFreq: Float = 35
     var muffle: Float = 1             // 1 = واضح، يقل مع الضغط
     var master: Float = 0.9
+    // داخل البدلة (يُسمع دائمًا لأن الهواء داخل الخوذة وسط): تنفّس وطنين خفيف
+    var breathAmp: Float = 0.10
+    var breathRate: Float = 0.22      // دورة/ثانية
+    var humAmp: Float = 0.012
+    // موسيقى خلفية إجرائية (فنية): تتصاعد في اللحظات المهمة فقط
+    var scoreAmp: Float = 0
     // ضربة صوتية
     var boomTrigger: Int = 0
     var boomAmp: Float = 0
@@ -63,6 +69,13 @@ final class AudioEngine {
         var thB = [Float](repeating: 0, count: 6)
         var thL = [Int](repeating: 0, count: 6)
         var outLP: Float = 0
+        var brPhase: Float = 0, brLP1: Float = 0, brLP2: Float = 0
+        var humPhase: Float = 0
+        var scLvl: Float = 0
+        var scPh = [Float](repeating: 0, count: 5)
+        var scLP: Float = 0
+        let scRatios: [Float] = [1, 1.5, 2, 2.52, 3]
+        var scT: Float = 0
         var sampleCounter = 0
 
         let node = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
@@ -121,7 +134,34 @@ final class AudioEngine {
                 }
                 // كتم مع الضغط
                 outLP += mu * (s - outLP)
-                var o = outLP * master
+                // داخل الخوذة: تنفّس (ضجيج مرشّح بغلاف شهيق/زفير)
+                brPhase += p.breathRate / sr
+                if brPhase > 1 { brPhase -= 1 }
+                let ph = brPhase
+                let env: Float = ph < 0.38 ? powf(sinf(ph / 0.38 * 3.14159), 2) * 0.7
+                    : (ph < 0.8 ? powf(sinf((ph - 0.38) / 0.42 * 3.14159), 2) : 0)
+                brLP1 += 0.25 * (noise - brLP1)
+                brLP2 += 0.03 * (brLP1 - brLP2)
+                let breath = (brLP1 - brLP2) * env * p.breathAmp * 2.5
+                humPhase += 58 / sr
+                if humPhase > 1 { humPhase -= 1 }
+                let hum = sinf(humPhase * 6.2831853) * p.humAmp
+                // الموسيقى: وسادة من خمس نغمات بطيئة التذبذب
+                scLvl += (p.scoreAmp - scLvl) * 0.00003
+                var sc: Float = 0
+                if scLvl > 0.001 {
+                    scT += 1 / sr
+                    for k in 0..<5 {
+                        let fq = 55 * scRatios[k] * (1 + 0.003 * sinf(scT * (0.13 + Float(k) * 0.07)))
+                        scPh[k] += fq / sr
+                        if scPh[k] > 1 { scPh[k] -= 1 }
+                        let amp = 0.5 + 0.5 * sinf(scT * (0.05 + Float(k) * 0.031) + Float(k))
+                        sc += sinf(scPh[k] * 6.2831853) * amp * (k == 0 ? 0.5 : 0.25)
+                    }
+                    scLP += 0.02 * (sc - scLP)
+                    sc = scLP * scLvl * 0.25
+                }
+                var o = outLP * master + (breath + hum + sc) * master
                 o = tanhf(o)
                 for b in 0..<abl.count {
                     let ptr = abl[b].mData!.assumingMemoryBound(to: Float.self)
