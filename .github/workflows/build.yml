@@ -1,0 +1,114 @@
+name: بناء IPA
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: اختيار أحدث Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          echo "Using $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain || true
+      - name: تثبيت الأدوات
+        run: brew install xcodegen
+      - name: رقم الإصدار
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/next_version.py project.yml --commit
+          sed -i '' -E "s/CURRENT_PROJECT_VERSION: \"[0-9]+\"/CURRENT_PROJECT_VERSION: \"${{ github.run_number }}\"/" project.yml
+          grep -E "MARKETING_VERSION|CURRENT_PROJECT_VERSION" project.yml
+      - name: توليد المشروع
+        run: xcodegen generate
+      - name: البناء
+        run: |
+          set -o pipefail
+          xcodebuild archive -project PlanetFall.xcodeproj -scheme PlanetFall -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/PlanetFall.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build.log | grep -E "error:|BUILD|ARCHIVE" || true
+          test -d build/PlanetFall.xcarchive/Products/Applications/PlanetFall.app
+      - name: سجل الأخطاء
+        if: failure()
+        run: grep -E "error:" -A3 build.log | head -200 || true
+      - name: بناء نسخة المحاكي
+        id: simbuild
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild build -project PlanetFall.xcodeproj -scheme PlanetFall -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee sim.log | grep -E "error:|BUILD" || true
+          test -d build/sim/Build/Products/Release-iphonesimulator/PlanetFall.app
+      - name: تسجيل فيديو ولقطات المعاينة
+        id: preview
+        if: steps.simbuild.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -x
+          mkdir -p preview
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']];print(r[-1]['identifier'])")
+          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devicetypes'];n=[x['identifier'] for x in d if x['name']=='iPhone 16 Pro'] or [x['identifier'] for x in d if 'Pro' in x['name'] and 'Max' not in x['name'] and 'iPhone' in x['name']];print(n[0] if n[0:1] else '')")
+          echo "runtime=$RT device=$DT"
+          UDID=$(xcrun simctl create PF "$DT" "$RT")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/sim/Build/Products/Release-iphonesimulator/PlanetFall.app
+          xcrun simctl io "$UDID" recordVideo --codec=h264 --force preview/PlanetFall-demo.mp4 &
+          REC=$!
+          sleep 2
+          xcrun simctl launch "$UDID" com.za7ef.planetfall -demo
+          T=0
+          for S in 4 10 16 22 28 34 40; do
+            sleep $((S-T)); T=$S
+            xcrun simctl io "$UDID" screenshot "preview/PlanetFall-${S}s.png" || true
+          done
+          sleep 2
+          kill -INT $REC; wait $REC || true
+          ls -lh preview
+      - name: رفع المعاينة كملفات
+        if: steps.preview.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlanetFall-preview
+          path: preview/
+      - name: تجهيز IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/PlanetFall.xcarchive/Products/Applications/PlanetFall.app Payload/
+          codesign -f -s - Payload/PlanetFall.app || echo "codesign skipped"
+          zip -qry PlanetFall.ipa Payload
+          ls -lh PlanetFall.ipa
+      - name: نشر إصدار
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: PlanetFall ${{ steps.ver.outputs.version }} (Build ${{ github.run_number }})
+          body_path: whatsnew.md
+          prerelease: true
+          files: |
+            PlanetFall.ipa
+            preview/*.mp4
+            preview/*.png
+          fail_on_unmatched_files: false
+      - name: تنظيف الإصدارات القديمة
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list -R ${{ github.repository }} --limit 100 --json tagName --jq '.[].tagName' \
+            | grep -E '^build-[0-9]+$' | sort -t- -k2 -n -r | tail -n +11 | while read t; do
+            gh release delete "$t" -R ${{ github.repository }} --yes --cleanup-tag || true
+          done
