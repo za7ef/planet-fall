@@ -102,7 +102,7 @@ final class GameController: ObservableObject {
         lastTS = 0
         link?.invalidate()
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         l.add(to: .main, forMode: .common)
         link = l
     }

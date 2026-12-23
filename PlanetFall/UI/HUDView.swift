@@ -171,7 +171,7 @@ struct CinematicOverlay: View {
     @ObservedObject var game: GameController
     var body: some View {
         GeometryReader { g in
-            let bar = (g.size.height - g.size.width * 1.0) / 2 * game.letterbox
+            let bar: CGFloat = (g.size.height - g.size.width) * 0.5 * CGFloat(game.letterbox)
             ZStack {
                 VStack(spacing: 0) {
                     Rectangle().fill(.black).frame(height: max(0, bar * 0.55))

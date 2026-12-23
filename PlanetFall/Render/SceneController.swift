@@ -92,7 +92,7 @@ final class SceneController: NSObject {
         view.scene = scene
         view.backgroundColor = .black
         view.antialiasingMode = .multisampling4X
-        view.preferredFramesPerSecond = 120
+        view.preferredFramesPerSecond = 60
         view.isPlaying = true
         view.rendersContinuously = true
         view.allowsCameraControl = false
@@ -141,7 +141,7 @@ final class SceneController: NSObject {
         cam.focusDistance = 400
         cam.fStop = 4
         cam.apertureBladeCount = 7
-        cam.focalBlurSampleCount = 6
+        cam.focalBlurSampleCount = 12
         cam.colorGrading.contents = Grade.lut(tint: SIMD3(1, 0.97, 0.92), lift: 0.03, sat: 1.0)
         cameraNode.camera = cam
         scene.rootNode.addChildNode(rigYaw)
