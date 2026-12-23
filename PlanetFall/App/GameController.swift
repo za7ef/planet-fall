@@ -22,6 +22,7 @@ struct HUDState {
     var simTime = 0.0
     var radiusFraction = 1.0
     var shake: Float = 0
+    var maxG = 0.0
 }
 
 struct FactCard: Identifiable, Equatable {
@@ -176,7 +177,7 @@ final class GameController: ObservableObject {
             if !firstPerson { firstPerson = true; s.rackFocus() }
             s.fovOverride = nil
             s.camPitch = Float(-1.35 + 0.2 * smooth(42, introLength, t))
-            introCaption = t > 45 && t < introLength - 1 ? "ارتفاعك 1,000 كم. تبدأ من السكون… والجاذبية تسحبك." : nil
+            introCaption = t > 45 && t < introLength - 1 ? "ارتفاعك 1,000 كم. جاذبية المشتري سرّعتك إلى قرابة 56 كم/ث… والغلاف الجوي قريب." : nil
         }
         s.update(sim: sim, dt: dt)
         updateAudio()
@@ -188,6 +189,10 @@ final class GameController: ObservableObject {
             sim = Simulation()
             sim.pose = pose
             if demo { sim.zoneSeconds = 6 }
+            // سرعة حقيقية: سقوط حر من السكون على بعد 600 ألف كم (من مركز الكوكب ≈ 670 ألف كم) حتى 1000 كم
+            let gm = sim.model.G * sim.model.mass
+            let r0 = sim.model.localRadius + 6.0e8, r1 = sim.model.localRadius + 1.0e6
+            sim.vz = -sqrt(2 * gm * (1 / r1 - 1 / r0))
             sim.onMachCross = { [weak self] slowing in self?.machCross(slowing: slowing) }
         }
     }
@@ -256,6 +261,7 @@ final class GameController: ObservableObject {
         h.simTime = sim.simTime
         h.radiusFraction = sim.radiusFraction
         h.shake = scene?.shake ?? 0
+        h.maxG = sim.maxG
         hud = h
     }
 

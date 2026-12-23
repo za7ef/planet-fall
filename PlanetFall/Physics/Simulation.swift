@@ -30,6 +30,8 @@ final class Simulation {
     var warp = 1.0
     var invulnerable = true    // البدلة لا تنهار (طلب المستخدم)؛ الحرارة للعرض فقط
     var zoneSeconds = 60.0
+    /// يسمح بالتصوير البطيء أثناء الدخول فائق السرعة (يظهر المعامل الحقيقي في الشاشة)
+    var minWarp = 1.0          // بلا تصوير بطيء: الهدوء يأتي من الحجم الحقيقي
     /// الطبقات العليا أبطأ إيقاعًا ليأخذ اللاعب وقته في المنظر
     let zoneWeights: [Double] = [1.2, 1.6, 1.1, 1.0, 0.8, 0.7, 0.7, 0.7, 0.7]     // وضع العرض التجريبي يقلّلها
     var simTime = 0.0
@@ -80,7 +82,7 @@ final class Simulation {
         zone = zoneIndex(for: z)
         let top = min(zone == 0 ? 1_000_000.0 : bounds[zone - 1], startZ)
         let thickness = top - bounds[zone]
-        let target = max(1.0, min(2.0e6, thickness / (max(abs(vz), 1.0) * zoneSeconds * zoneWeights[min(zone, zoneWeights.count - 1)])))
+        let target = max(minWarp, min(2.0e6, thickness / (max(abs(vz), 1.0) * zoneSeconds * zoneWeights[min(zone, zoneWeights.count - 1)])))
         warp = exp(log(warp) + (log(target) - log(warp)) * min(1.0, dt * 1.5))
         let ds = dt * warp
         simTime += ds
@@ -91,12 +93,13 @@ final class Simulation {
         let netW = (mass - m.density * volume) * m.gravity
         let vt = sqrt(max(netW, 0) * 2.0 / (rhoEff * cda))
         let tau = mass / max(rhoEff * cda * max(speed, vt, 1e-3), 1e-30)
-        let maxSub = 200
+        let maxSub = 3000
         let needed = Int((ds / (0.2 * tau)).rounded(.up))
         let prevMach = mach
         var peakA = 0.0
 
-        if needed > maxSub {
+        // وضع السرعة الحدية فقط إذا كانت السرعة قريبة من الحدية؛ الدخول فائق السرعة يُكامَل خطوة بخطوة دائمًا
+        if needed > maxSub && speed < 1.3 * vt {
             // سرعة حدية (تسريع عالٍ): الحركة تتبع السرعة الحدية محليًا
             quasiSteady = true
             let n = 50
@@ -116,7 +119,7 @@ final class Simulation {
             peakA = m.gravity
         } else {
             quasiSteady = false
-            let n = max(1, needed)
+            let n = max(1, min(needed, maxSub))
             let h = ds / Double(n)
             for _ in 0..<n {
                 m = model.medium(at: z)

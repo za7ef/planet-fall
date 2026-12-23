@@ -54,6 +54,7 @@ struct HUDView: View {
                     Text("\(Format.num(h.speed)) م/ث")
                     Text(Format.pressure(h.pressure))
                     Text("\(Format.num(h.temperature)) K")
+                    Text(String(format: "%.0f g", h.accelG)).foregroundStyle(h.accelG > 10 ? .orange : .white)
                     Text(Format.warp(h.warp)).foregroundStyle(h.warp > 1.5 ? .orange : .white)
                 }
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
@@ -79,6 +80,7 @@ struct HUDView: View {
                 stat("سرعة الصوت", "\(Format.num(h.soundSpeed)) م/ث")
                 stat("الرياح", "\(Format.num(h.wind * 3.6)) كم/س")
                 stat("التسارع", String(format: "%.1f g", h.accelG))
+                stat("أقصى تسارع", String(format: "%.0f g", h.maxG))
                 stat("التسخين", Format.heat(h.heat))
                 stat("الزمن الحقيقي", Format.duration(h.simTime))
                 stat("تسريع الزمن", Format.warp(h.warp))

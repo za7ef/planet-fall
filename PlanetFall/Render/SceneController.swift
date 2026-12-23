@@ -621,7 +621,8 @@ final class SceneController: NSObject {
         streaks.particleVelocity = CGFloat(vis)
         streaks.particleLifeSpan = CGFloat(80 / vis)
         streaks.stretchFactor = CGFloat(0.02 + Double(vis) / 2000)
-        streaks.birthRate = med.density > 1e-7 ? CGFloat(60 + 400 * Double(min(1, log10(1 + speed) / 4))) : 30
+        // جسيمات قريبة قليلة جدًا: الإحساس بالسرعة يأتي من الحجم الحقيقي للغيوم والأفق
+        streaks.birthRate = med.density > 1e-4 ? CGFloat(4 + 14 * Double(min(1, log10(1 + speed) / 4))) : 0
         streaks.particleColor = Procedural.color(Procedural.mix(SIMD3(0.9, 0.95, 1), thermal, glow), 0.45)
 
         let q = sim.heatFlux
@@ -629,7 +630,7 @@ final class SceneController: NSObject {
         plasma.birthRate = CGFloat(plasmaLevel * 60)   // خفيف جدًا: بلا اندفاع بلازما
         plasma.particleColor = Procedural.color(Procedural.mix(SIMD3(1, 0.5, 0.15), SIMD3(1, 0.95, 0.85), Float(plasmaLevel)), 0.9)
         playerGlow.light?.intensity = CGFloat(plasmaLevel * 500 + Double(glow) * 200)
-        if plasmaLevel > 0.2 { shake = max(shake, Float(plasmaLevel)) }
+        if plasmaLevel > 0.2 { shake = max(shake, Float(plasmaLevel) * 0.6) }
 
         var inDeck = -1
         for (i, d) in decks.enumerated() where z < d.top && z > d.bottom { inDeck = i }
