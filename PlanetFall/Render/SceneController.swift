@@ -30,6 +30,8 @@ final class SceneController: NSObject {
     }
     /// تتحكم بها اللقطات السينمائية
     var fovOverride: Float?
+    /// إخفاء البدلة في لقطة الكوكب الكامل
+    var hideBody = false { didSet { body.isHidden = hideBody || firstPerson } }
     var focusOverride: Float?
     private let arms = SCNNode()
     private let flareRoot = SCNNode()
@@ -898,7 +900,7 @@ final class SceneController: NSObject {
         grain.geometry = gp
         grain.position = SCNVector3(0, 0, -0.9)
         grain.renderingOrder = 3100
-        cameraNode.addChildNode(grain)
+        // الحبيبات معطّلة: ظهرت كتلًا خشنة تغطي الصورة
     }
 
     private func updateCinematic(sim: Simulation, dt: Double, glow: Float) {
@@ -963,7 +965,6 @@ final class SceneController: NSObject {
             // تدرّج لوني بسيط عبر التشبع والتعريض (جدول LUT ثلاثي الأبعاد أفسد الألوان على المحاكي)
             cameraNode.camera?.saturation = CGFloat(sat[key])
             let tk = t[key]
-            cameraNode.camera?.whiteBalanceTemperature = CGFloat((tk.z - tk.x) * 2000)
             _ = tk
         }
     }

@@ -159,6 +159,7 @@ final class GameController: ObservableObject {
         if t < 26 {
             // لقطة 1: الكوكب كاملًا، دفع بطيء نحو الأسفل
             if firstPerson { firstPerson = false }
+            if !s.hideBody { s.hideBody = true }
             s.camPitch = Float(-1.5 + 0.22 * smooth(6, 26, t))
             s.camYaw = Float(.pi + 0.15 * sin(t * 0.05))
             s.camDist = Float(10 - 3 * smooth(6, 26, t))
@@ -167,6 +168,7 @@ final class GameController: ObservableObject {
         } else if t < 42 {
             // لقطة 2: دوران بطيء حول البدلة والكوكب خلفها
             if firstPerson { firstPerson = false }
+            if s.hideBody { s.hideBody = false }
             s.camYaw += Float(dt) * 0.10
             s.camPitch = Float(-0.75 - 0.2 * sin((t - 26) * 0.2))
             s.camDist = Float(4.5 - 1.0 * smooth(26, 42, t))
