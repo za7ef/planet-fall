@@ -41,11 +41,15 @@ struct InfoSheet: View {
 extension View {
     /// تمويه متدرج للشريط العلوي (iOS 26)، وبديل بقناع متدرج للإصدارات الأقدم.
     @ViewBuilder func softTopEdge() -> some View {
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             self.scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             self.toolbarBackground(.ultraThinMaterial, for: .navigationBar)
         }
+        #else
+        self.toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+        #endif
     }
 }
 
