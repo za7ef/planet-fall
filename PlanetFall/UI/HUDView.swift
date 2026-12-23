@@ -185,7 +185,6 @@ struct CinematicOverlay: View {
                         VStack(spacing: 10) {
                             Text("السقوط في الكواكب")
                                 .font(.system(size: 30, weight: .light, design: .serif))
-                                .tracking(4)
                             Text("المشتري — البقعة الحمراء العظيمة")
                                 .font(.system(size: 13, weight: .regular, design: .serif))
                                 .foregroundStyle(.white.opacity(0.7))

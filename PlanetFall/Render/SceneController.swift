@@ -142,7 +142,6 @@ final class SceneController: NSObject {
         cam.fStop = 4
         cam.apertureBladeCount = 7
         cam.focalBlurSampleCount = 12
-        cam.colorGrading.contents = Grade.lut(tint: SIMD3(1, 0.97, 0.92), lift: 0.03, sat: 1.0)
         cameraNode.camera = cam
         scene.rootNode.addChildNode(rigYaw)
         rigYaw.addChildNode(rigPitch)
@@ -892,7 +891,7 @@ final class SceneController: NSObject {
         grainMat.emission.wrapS = .repeat
         grainMat.emission.wrapT = .repeat
         grainMat.blendMode = .add
-        grainMat.transparency = 0.06
+        grainMat.transparency = 0.03
         grainMat.readsFromDepthBuffer = false
         grainMat.writesToDepthBuffer = false
         gp.materials = [grainMat]
@@ -961,10 +960,11 @@ final class SceneController: NSObject {
                 SIMD3(0.84, 0.93, 1.06), SIMD3(0.95, 0.82, 0.70), SIMD3(1.0, 0.9, 0.85), SIMD3(1.08, 0.9, 0.82)
             ]
             let sat: [Float] = [0.95, 1.0, 0.95, 0.85, 0.8, 0.9, 1.05]
-            SCNTransaction.begin()
-            SCNTransaction.animationDuration = 2
-            cameraNode.camera?.colorGrading.contents = Grade.lut(tint: t[key], lift: 0.025, sat: sat[key])
-            SCNTransaction.commit()
+            // تدرّج لوني بسيط عبر التشبع والتعريض (جدول LUT ثلاثي الأبعاد أفسد الألوان على المحاكي)
+            cameraNode.camera?.saturation = CGFloat(sat[key])
+            let tk = t[key]
+            cameraNode.camera?.whiteBalanceTemperature = CGFloat((tk.z - tk.x) * 2000)
+            _ = tk
         }
     }
 }
