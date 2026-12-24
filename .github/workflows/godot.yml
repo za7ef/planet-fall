@@ -1,0 +1,155 @@
+name: بناء IPA (Godot)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: godot-build
+  cancel-in-progress: true
+env:
+  GODOT_VER: "4.8"
+  GODOT_TAG: "4.8-stable"
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      build: ${{ steps.bn.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: رقم الإصدار
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/next_version.py godot/version.json --commit
+      - name: رقم البناء (يكمل بعد Build 16 من نسخة SceneKit)
+        id: bn
+        run: echo "build=$(( ${{ github.run_number }} + 16 ))" >> "$GITHUB_OUTPUT"
+
+  preview:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: تثبيت Vulkan البرمجي و Xvfb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers xvfb ffmpeg libvulkan1 > /dev/null
+      - name: تنزيل Godot
+        run: |
+          curl -sSLf -o g.zip "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_linux.x86_64.zip"
+          unzip -q g.zip && mv Godot_v${GODOT_TAG}_linux.x86_64 godot-bin && chmod +x godot-bin
+      - name: الاستيراد
+        working-directory: godot
+        run: |
+          echo '{"version":"${{ needs.version.outputs.version }}","build":${{ needs.version.outputs.build }}}' > version.json
+          timeout 600 ../godot-bin --headless --path . --import || true
+      - name: تسجيل المعاينة (lavapipe)
+        working-directory: godot
+        run: |
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          Xvfb :99 -screen 0 1280x1024x24 & sleep 2
+          export DISPLAY=:99
+          mkdir -p ../out
+          timeout 2400 ../godot-bin --path . --rendering-driver vulkan --resolution 402x874 \
+            --fixed-fps 15 --write-movie ../out/f.png --quit-after 1500 -- --demo 2>&1 | tail -20
+      - name: ترميز الفيديو
+        run: |
+          mkdir -p preview
+          ffmpeg -loglevel error -y -framerate 15 -i out/f%08d.png -i out/f.wav -c:v libx264 -pix_fmt yuv420p \
+            -crf 23 -c:a aac -shortest preview/PlanetFall-demo.mp4 || \
+          ffmpeg -loglevel error -y -framerate 15 -i out/f%08d.png -c:v libx264 -pix_fmt yuv420p -crf 23 preview/PlanetFall-demo.mp4
+          ffmpeg -loglevel error -y -i preview/PlanetFall-demo.mp4 -vf "fps=1/5,scale=134:-1,tile=6x4" -frames:v 1 preview/PlanetFall-sheet.png
+          ls -lh preview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview
+          path: preview/
+
+  ios:
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: اختيار أحدث Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          echo "Using $XC"; sudo xcode-select -s "$XC"; xcodebuild -version
+      - name: تنزيل Godot وقوالب التصدير
+        run: |
+          curl -sSLf -o g.zip "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_macos.universal.zip"
+          unzip -q g.zip
+          curl -sSLf -o t.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_export_templates.tpz"
+          D="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VER}.stable"
+          mkdir -p "$D"
+          unzip -q -j t.tpz "templates/ios.zip" "templates/version.txt" -d "$D"
+          ls -l "$D"
+      - name: التصدير إلى مشروع Xcode
+        working-directory: godot
+        run: |
+          echo '{"version":"${{ needs.version.outputs.version }}","build":${{ needs.version.outputs.build }}}' > version.json
+          sed -i '' -E 's/^application\/short_version=.*/application\/short_version="${{ needs.version.outputs.version }}"/; s/^application\/version=.*/application\/version="${{ needs.version.outputs.build }}"/' export_presets.cfg
+          G="../Godot.app/Contents/MacOS/Godot"
+          timeout 900 "$G" --headless --path . --import || true
+          mkdir -p build
+          "$G" --headless --path . --export-release "iOS" build/PlanetFall.ipa 2>&1 | tee export.log
+          ls build
+          test -d build/PlanetFall.xcodeproj
+      - name: البناء
+        working-directory: godot/build
+        run: |
+          set -o pipefail
+          xcodebuild archive -project PlanetFall.xcodeproj -scheme PlanetFall -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath ../../xc/PlanetFall.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            2>&1 | tee ../../build.log | grep -E "error:|BUILD|ARCHIVE" || true
+          test -d ../../xc/PlanetFall.xcarchive/Products/Applications/PlanetFall.app
+      - name: سجل الأخطاء
+        if: failure()
+        run: |
+          grep -E "error" -A3 build.log | head -150 || true
+          tail -60 godot/export.log || true
+      - name: تجهيز IPA
+        run: |
+          mkdir -p Payload
+          cp -R xc/PlanetFall.xcarchive/Products/Applications/PlanetFall.app Payload/
+          codesign -f -s - Payload/PlanetFall.app || echo "codesign skipped"
+          zip -qry PlanetFall.ipa Payload
+          ls -lh PlanetFall.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: PlanetFall.ipa
+
+  release:
+    needs: [version, preview, ios]
+    if: always() && needs.ios.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: نشر إصدار
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ needs.version.outputs.build }}
+          name: PlanetFall ${{ needs.version.outputs.version }} (Build ${{ needs.version.outputs.build }})
+          body_path: whatsnew.md
+          prerelease: true
+          files: |
+            art/ipa/PlanetFall.ipa
+            art/preview/*.mp4
+            art/preview/*.png
+          fail_on_unmatched_files: false
+      - name: تنظيف الإصدارات القديمة
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list -R ${{ github.repository }} --limit 100 --json tagName --jq '.[].tagName' \
+            | grep -E '^build-[0-9]+$' | sort -t- -k2 -n -r | tail -n +11 | while read t; do
+            gh release delete "$t" -R ${{ github.repository }} --yes --cleanup-tag || true
+          done

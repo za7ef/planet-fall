@@ -72,7 +72,8 @@ def bump(v):
 
 def read_version(path, text):
     if path.endswith(".json"):
-        return json.loads(text)["expo"]["version"]
+        d = json.loads(text)
+        return d["expo"]["version"] if "expo" in d else d["version"]
     m = re.search(r'MARKETING_VERSION:\s*"?([0-9.]+)"?', text)
     if not m:
         sys.exit("لم يُعثر على MARKETING_VERSION في " + path)
@@ -82,6 +83,9 @@ def read_version(path, text):
 def write_version(path, text, new):
     if path.endswith(".json"):
         d = json.loads(text)
+        if "expo" not in d:
+            d["version"] = new
+            return json.dumps(d, ensure_ascii=False) + "\n"
         expo = d["expo"]
         expo["version"] = new
         # رقم البناء المشتق من رقم الإصدار (1.4.12 ← 1412) إن كان المشروع يستخدمه
