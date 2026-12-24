@@ -70,8 +70,6 @@ jobs:
           xcrun simctl io "$UDID" recordVideo --codec=h264 --force preview/PlanetFall-demo.mp4 &
           REC=$!
           sleep 2
-          xcrun simctl spawn "$UDID" log stream --level debug --predicate 'process == "PlanetFall"' > preview/app.log 2>&1 &
-          LOGP=$!
           xcrun simctl launch "$UDID" com.za7ef.planetfall -demo
           T=0
           for S in 3 10 18 30 40 50 60 70 80 90 100 112 124; do
@@ -80,9 +78,8 @@ jobs:
           done
           sleep 3
           kill -INT $REC; wait $REC || true
-          kill $LOGP || true
           cp ~/Library/Logs/DiagnosticReports/PlanetFall* preview/ 2>/dev/null || true
-          grep -iE "shader|metal|error|fault|crash" preview/app.log | head -80 || true
+
           ls -lh preview
       - name: رفع المعاينة كملفات
         if: steps.preview.outcome == 'success'
