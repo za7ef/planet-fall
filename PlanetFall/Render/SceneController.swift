@@ -72,7 +72,14 @@ final class SceneController: NSObject {
     /// غيوم حجمية بالتتبع الشعاعي (Raymarching) في مُعدِّل تظليل Metal
     private let volume = SCNNode()
     private var volMat = SCNMaterial()
+    #if targetEnvironment(simulator)
+    // محاكي CI بلا معالج رسومي حقيقي: التظليل الحجمي يجمّده، فيُعطَّل هناك فقط
+    var volumetric = false
+    static let customShaders = false
+    #else
     var volumetric = true
+    static let customShaders = true
+    #endif
     private let vs: Double = 0.05        // وحدة مشهد لكل متر (عموديًا وأفقيًا للطبقات القريبة)
 
     // الجسيمات
@@ -202,7 +209,7 @@ final class SceneController: NSObject {
         m.writesToDepthBuffer = false
         m.isDoubleSided = false
         // سماء فيزيائية مبسطة: أفق أفتح ودائرة تشتت (Mie) حول الشمس
-        m.shaderModifiers = [.fragment: """
+        if SceneController.customShaders { m.shaderModifiers = [.fragment: """
         #pragma arguments
         float3 sunDirW;
         float3 mieCol;
@@ -212,7 +219,7 @@ final class SceneController: NSObject {
         float c = max(dot(vd, sunDirW), 0.0);
         float mie = pow(c, 32.0) * 0.9 + pow(c, 5.0) * 0.25;
         _output.color.rgb = _output.color.rgb * (0.55 + 0.9 * hz) + mieCol * mie * _output.color.a;
-        """]
+        """] }
         m.setValue(NSValue(scnVector3: SCNVector3(0, 1, 0)), forKey: "sunDirW")
         m.setValue(NSValue(scnVector3: SCNVector3(0, 0, 0)), forKey: "mieCol")
         s.materials = [m]
@@ -805,7 +812,7 @@ final class SceneController: NSObject {
         m.blendMode = .alpha
         m.readsFromDepthBuffer = false
         m.writesToDepthBuffer = false
-        m.shaderModifiers = [.fragment: SceneController.volumeShader]
+        if SceneController.customShaders { m.shaderModifiers = [.fragment: SceneController.volumeShader] }
         g.materials = [m]
         volMat = m
         volume.geometry = g
