@@ -69,6 +69,10 @@ final class SceneController: NSObject {
         let material: [SCNMaterial]
     }
     private var decks: [Deck] = []
+    /// غيوم حجمية بالتتبع الشعاعي (Raymarching) في مُعدِّل تظليل Metal
+    private let volume = SCNNode()
+    private var volMat = SCNMaterial()
+    var volumetric = true
     private let vs: Double = 0.05        // وحدة مشهد لكل متر (عموديًا وأفقيًا للطبقات القريبة)
 
     // الجسيمات
@@ -94,6 +98,8 @@ final class SceneController: NSObject {
         view.scene = scene
         view.backgroundColor = .black
         view.antialiasingMode = .multisampling4X
+        // دقة 2× بدل 3×: الغيوم الحجمية مكلفة، و60 إطارًا ثابتة أهم من البكسلات الزائدة
+        view.contentScaleFactor = 2
         view.preferredFramesPerSecond = 60
         view.isPlaying = true
         view.rendersContinuously = true
@@ -103,6 +109,7 @@ final class SceneController: NSObject {
         buildSky()
         buildBackdrop()
         buildDecks()
+        buildVolume()
         buildPlayer()
         buildParticles()
         spriteImg = Procedural.spriteImage()
@@ -194,6 +201,20 @@ final class SceneController: NSObject {
         m.readsFromDepthBuffer = false
         m.writesToDepthBuffer = false
         m.isDoubleSided = false
+        // سماء فيزيائية مبسطة: أفق أفتح ودائرة تشتت (Mie) حول الشمس
+        m.shaderModifiers = [.fragment: """
+        #pragma arguments
+        float3 sunDirW;
+        float3 mieCol;
+        #pragma body
+        float3 vd = normalize((scn_frame.inverseViewTransform * float4(_surface.position, 0.0)).xyz);
+        float hz = pow(1.0 - abs(vd.y), 4.0);
+        float c = max(dot(vd, sunDirW), 0.0);
+        float mie = pow(c, 32.0) * 0.9 + pow(c, 5.0) * 0.25;
+        _output.color.rgb = _output.color.rgb * (0.55 + 0.9 * hz) + mieCol * mie * _output.color.a;
+        """]
+        m.setValue(NSValue(scnVector3: SCNVector3(0, 1, 0)), forKey: "sunDirW")
+        m.setValue(NSValue(scnVector3: SCNVector3(0, 0, 0)), forKey: "mieCol")
         s.materials = [m]
         skyDome.geometry = s
         skyDome.renderingOrder = -300
@@ -580,6 +601,8 @@ final class SceneController: NSObject {
             fogEnd = max(fogEnd, 140)
         }
         for d in decks where z < d.top && z > d.bottom { fogEnd = min(fogEnd == 0 ? 90 : fogEnd, 90) }
+        // الغيوم الحجمية تحسب الضباب الجوي بنفسها فوق طبقة الماء
+        if volumetric && z > -75_000 { fogEnd = 0 }
         scene.fogStartDistance = 0
         scene.fogEndDistance = CGFloat(fogEnd)
         scene.fogDensityExponent = 1.4
@@ -597,7 +620,7 @@ final class SceneController: NSObject {
                 let f = Double(si) / Double(d.slices.count - 1)
                 let sz = d.top + (d.bottom - d.top) * f
                 let y = (sz - z) * vs
-                if abs(y) > 60_000 { n.isHidden = true; continue }
+                if volumetric || abs(y) > 60_000 { n.isHidden = true; continue }
                 n.isHidden = false
                 n.position = SCNVector3(0, Float(y), 0)
                 n.renderingOrder = Int(-abs(y)) + 1000
@@ -615,6 +638,8 @@ final class SceneController: NSObject {
                 m.emission.contents = Procedural.color(flashColor * flashLevel * 0.6 + thermal * glow * 0.4)
             }
         }
+
+        updateVolume(sim: sim, sky: sky, redness: redness)
 
         // الجسيمات
         let speed = sim.speed
@@ -767,6 +792,172 @@ final class SceneController: NSObject {
     }
 
     func addImpact(_ amount: Float) { shake = max(shake, amount) }
+
+    // MARK: - الغيوم الحجمية
+
+    private func buildVolume() {
+        let g = SCNSphere(radius: 50)
+        g.segmentCount = 24
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = UIColor.black
+        m.cullMode = .front
+        m.blendMode = .alpha
+        m.readsFromDepthBuffer = false
+        m.writesToDepthBuffer = false
+        m.shaderModifiers = [.fragment: SceneController.volumeShader]
+        g.materials = [m]
+        volMat = m
+        volume.geometry = g
+        volume.renderingOrder = -100
+        volume.castsShadow = false
+        scene.rootNode.addChildNode(volume)
+    }
+
+    private func v3(_ v: SIMD3<Float>) -> NSValue { NSValue(scnVector3: SCNVector3(v.x, v.y, v.z)) }
+    private func v4(_ a: Float, _ b: Float, _ c: Float, _ d: Float) -> NSValue { NSValue(scnVector4: SCNVector4(a, b, c, d)) }
+
+    private var volTime: Float = 0
+    private func updateVolume(sim: Simulation, sky: SIMD3<Float>, redness: Float) {
+        let toSun = -simd_normalize(sun.presentation.simdWorldFront)
+        skyDome.geometry?.firstMaterial?.setValue(v3(toSun), forKey: "sunDirW")
+        skyDome.geometry?.firstMaterial?.setValue(v3(SIMD3(1.0, 0.85, 0.65) * sunFactor * 1.4), forKey: "mieCol")
+        let z = sim.z
+        let active = volumetric && z > -90_000 && z < 140_000
+        volume.isHidden = !active
+        guard active else { return }
+        volume.simdPosition = cameraNode.presentation.simdWorldPosition
+        volTime += 1.0 / 60.0
+        // الإحداثيات بالكيلومتر: x شرق، y ارتفاع، z شمال (الدوران يتبع اتجاه السقوط)
+        let h = Float(sim.heading)
+        let ex = Float(sim.x / 1000), ny = Float(sim.y / 1000)
+        let cx = ex * cosf(h) - ny * sinf(h), cz = ex * sinf(h) + ny * cosf(h)
+        let m = volMat
+        m.setValue(v4(cx, Float(z / 1000), cz, volTime), forKey: "camKm")
+        m.setValue(v3(toSun), forKey: "sunDirW")
+        let r0 = Procedural.mix(SIMD3<Float>(0.97, 0.88, 0.76), SIMD3(0.95, 0.52, 0.36), redness)
+        m.setValue(v4(10, 20, 0.55, 1.0 / 28), forKey: "deck0")
+        m.setValue(v4(-25, -15, 0.6, 1.0 / 22), forKey: "deck1")
+        m.setValue(v4(-70, -50, 0.65, 1.0 / 18), forKey: "deck2")
+        m.setValue(v4(r0.x, r0.y, r0.z, 1.0), forKey: "col0")
+        m.setValue(v4(0.72, 0.50, 0.34, 0.30), forKey: "col1")
+        m.setValue(v4(0.70, 0.78, 0.90, 0.06), forKey: "col2")
+        m.setValue(v3(SIMD3(1.0, 0.95, 0.88) * 1.7), forKey: "sunCol")
+        m.setValue(v3(sky * 0.9 + SIMD3(0.05, 0.05, 0.06)), forKey: "ambCol")
+        m.setValue(v3(sky), forKey: "fogCol")
+        let steps: Float = ProcessInfo.processInfo.arguments.contains("-demo") ? 18 : 32
+        m.setValue(v4(steps, flashLevel, 0, 420), forKey: "params")
+    }
+
+    static let volumeShader = """
+    float pf_hash(float3 p) {
+        p = fract(p * 0.1031);
+        p += dot(p, p.zyx + 31.32);
+        return fract((p.x + p.y) * p.z);
+    }
+    float pf_noise(float3 x) {
+        float3 i = floor(x);
+        float3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(pf_hash(i), pf_hash(i + float3(1, 0, 0)), f.x),
+                       mix(pf_hash(i + float3(0, 1, 0)), pf_hash(i + float3(1, 1, 0)), f.x), f.y),
+                   mix(mix(pf_hash(i + float3(0, 0, 1)), pf_hash(i + float3(1, 0, 1)), f.x),
+                       mix(pf_hash(i + float3(0, 1, 1)), pf_hash(i + float3(1, 1, 1)), f.x), f.y), f.z);
+    }
+    float pf_fbm(float3 p, int oct) {
+        float a = 0.5;
+        float s = 0.0;
+        for (int i = 0; i < oct; i++) {
+            s += a * pf_noise(p);
+            p = p * 2.07 + float3(1.7, 9.2, 3.1);
+            a *= 0.5;
+        }
+        return s;
+    }
+    float pf_den(float3 p, float4 d, float t, int oct) {
+        float h = (p.y - d.x) / (d.y - d.x);
+        if (h < 0.0 || h > 1.0) { return 0.0; }
+        float prof = smoothstep(0.0, 0.15, h) * smoothstep(1.0, 0.6, h);
+        float3 q = p * d.w;
+        q.x += t * 0.01;
+        float n = pf_fbm(float3(q.x, q.y * 0.7, q.z), oct);
+        float c = n - (1.0 - d.z) + 0.3 * prof - 0.3 * (1.0 - prof);
+        return saturate(c * 3.5);
+    }
+
+    #pragma arguments
+    float4 camKm;
+    float3 sunDirW;
+    float4 deck0;
+    float4 deck1;
+    float4 deck2;
+    float4 col0;
+    float4 col1;
+    float4 col2;
+    float3 sunCol;
+    float3 ambCol;
+    float3 fogCol;
+    float4 params;
+
+    #pragma transparent
+    #pragma body
+    float3 rd = normalize((scn_frame.inverseViewTransform * float4(_surface.position, 0.0)).xyz);
+    float3 ro = camKm.xyz;
+    float tm = camKm.w;
+    float T = 1.0;
+    float3 C = float3(0.0);
+    float ct = dot(rd, sunDirW);
+    float g1 = 0.65;
+    float hgF = (1.0 - g1 * g1) / pow(1.0 + g1 * g1 - 2.0 * g1 * ct, 1.5);
+    float hgB = (1.0 - 0.09) / pow(1.09 + 0.6 * ct, 1.5);
+    float phase = 0.25 * (0.7 * hgF + 0.3 * hgB) + 0.45;
+    int N = int(params.x);
+    float jit = pf_hash(float3(_surface.position.xy * 911.0, tm * 37.0));
+    for (int kk = 0; kk < 3; kk++) {
+        int k = rd.y > 0.0 ? 2 - kk : kk;
+        float4 d = k == 0 ? deck0 : (k == 1 ? deck1 : deck2);
+        float4 col = k == 0 ? col0 : (k == 1 ? col1 : col2);
+        float t0;
+        float t1;
+        if (abs(rd.y) < 1e-4) {
+            if (ro.y < d.x || ro.y > d.y) { continue; }
+            t0 = 0.0;
+            t1 = params.w;
+        } else {
+            float ta = (d.x - ro.y) / rd.y;
+            float tb = (d.y - ro.y) / rd.y;
+            t0 = max(min(ta, tb), 0.0);
+            t1 = min(max(ta, tb), params.w);
+        }
+        if (t1 <= t0) { continue; }
+        t1 = min(t1, t0 + 140.0);
+        float dt = (t1 - t0) / float(N);
+        float t = t0 + dt * jit;
+        for (int i = 0; i < N; i++) {
+            float3 p = ro + rd * t;
+            float den = pf_den(p, d, tm, 4);
+            if (den > 0.005) {
+                float sl = pf_den(p + sunDirW * 1.5, d, tm, 2) * 1.5 + pf_den(p + sunDirW * 5.0, d, tm, 2) * 3.5;
+                float Tl = exp(-sl * 1.1);
+                float powder = 1.0 - exp(-den * 5.0);
+                float h = saturate((p.y - d.x) / (d.y - d.x));
+                float3 L = sunCol * col.w * Tl * phase * mix(1.0, powder, 0.5) * col.rgb
+                         + ambCol * col.rgb * (0.3 + 0.7 * h)
+                         + params.y * float3(0.8, 0.85, 1.0) * den * 2.0;
+                float a = exp(-den * 1.2 * dt);
+                float3 S = L * (1.0 - a);
+                float ff = 1.0 - exp(-t / 120.0);
+                S = mix(S, fogCol * (1.0 - a), ff);
+                C += T * S;
+                T *= a;
+                if (T < 0.02) { break; }
+            }
+            t += dt;
+        }
+        if (T < 0.02) { break; }
+    }
+    _output.color = float4(C, 1.0 - T);
+    """
 
     // MARK: - السينما: الذراعان، الوهج، الحبيبات، الدرجة اللونية
 
