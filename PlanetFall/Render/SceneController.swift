@@ -105,8 +105,6 @@ final class SceneController: NSObject {
         view.scene = scene
         view.backgroundColor = .black
         view.antialiasingMode = .multisampling4X
-        // دقة 2× بدل 3×: الغيوم الحجمية مكلفة، و60 إطارًا ثابتة أهم من البكسلات الزائدة
-        view.contentScaleFactor = 2
         view.preferredFramesPerSecond = 60
         view.isPlaying = true
         view.rendersContinuously = true
