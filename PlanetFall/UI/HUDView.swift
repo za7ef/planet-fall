@@ -119,9 +119,12 @@ struct HUDView: View {
                     HoldButton(icon: "arrow.turn.up.right", label: "يمين") { game.setTurn($0 ? -1 : 0) }
                     HoldButton(icon: "arrow.up.forward", label: "انزلاق") { game.setTrack($0 ? 1 : 0) }
                     HoldButton(icon: "arrow.turn.up.left", label: "يسار") { game.setTurn($0 ? 1 : 0) }
+                }
+                HStack(spacing: 10) {
                     smallButton(game.firstPerson ? "person.fill.viewfinder" : "eye", game.firstPerson ? "من الخلف" : "الخوذة", game.firstPerson) { game.firstPerson.toggle() }
                     smallButton("scope", "الكاميرا", false) { game.resetCamera() }
                     smallButton("gyroscope", "جيرو", game.gyro) { game.gyro.toggle() }
+                    smallButton("cloud.fill", "غيوم", game.volumetric) { game.volumetric.toggle() }
                 }
             }
             Button {

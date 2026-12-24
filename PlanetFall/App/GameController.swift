@@ -39,6 +39,10 @@ final class GameController: ObservableObject {
     @Published var fact: FactCard?
     @Published var thunderNote: String?
     @Published var gyro = false { didSet { scene?.gyroEnabled = gyro } }
+    /// الغيوم الحجمية (يمكن إطفاؤها إن ثقلت على الجهاز)
+    @Published var volumetric = UserDefaults.standard.object(forKey: "volumetric") as? Bool ?? true {
+        didSet { scene?.setVolumetric(volumetric); UserDefaults.standard.set(volumetric, forKey: "volumetric") }
+    }
     @Published var pose: Double = 0 { didSet { sim.pose = pose } }
     @Published var firstPerson = true { didSet { scene?.firstPerson = firstPerson } }
     /// حالة المقدمة السينمائية
@@ -73,6 +77,7 @@ final class GameController: ObservableObject {
 
     func attach(_ s: SceneController) {
         scene = s
+        s.setVolumetric(volumetric)
         s.onLightning = { [weak self] dist, energy, close in self?.lightning(dist: dist, energy: energy, close: close) }
         s.onSprite = { [weak self] in
             guard let self, !self.shownSprite else { return }

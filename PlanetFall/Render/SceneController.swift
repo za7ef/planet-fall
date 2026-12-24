@@ -800,6 +800,8 @@ final class SceneController: NSObject {
 
     // MARK: - الغيوم الحجمية
 
+    func setVolumetric(_ on: Bool) { volumetric = on && SceneController.customShaders }
+
     private func buildVolume() {
         let g = SCNSphere(radius: 50)
         g.segmentCount = 24
