@@ -80,8 +80,8 @@ jobs:
           echo "Using $XC"; sudo xcode-select -s "$XC"; xcodebuild -version
       - name: تنزيل Godot وقوالب التصدير
         run: |
-          curl -sSLf -o g.zip "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_macos.universal.zip"
-          unzip -q g.zip
+          curl -sSLf -o g.zip "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_macos.arm64.zip"
+          unzip -q g.zip; ls -d *.app
           curl -sSLf -o t.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_export_templates.tpz"
           D="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VER}.stable"
           mkdir -p "$D"
